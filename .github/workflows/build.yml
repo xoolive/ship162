@@ -7,6 +7,12 @@ on:
             - main
     pull_request:
 
+permissions:
+    contents: read
+
+env:
+    GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 jobs:
     # Run 'dist plan' to determine what tasks we need to do
     plan:
@@ -18,13 +24,9 @@ jobs:
               with:
                   submodules: recursive
             - name: Install dist
-              shell: bash
-              run: "curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.34.0/cargo-dist-installer.sh | sh"
-            - name: Cache dist
-              uses: actions/upload-artifact@v7
+              uses: ./.github/actions/setup-dist
               with:
-                  name: cargo-dist-cache
-                  path: ~/.cargo/bin/dist
+                  host: x86_64-unknown-linux-gnu
             - id: plan
               run: |
                   dist plan --output-format=json > plan-dist-manifest.json
@@ -59,10 +61,12 @@ jobs:
               run: |
                   if ! command -v cargo > /dev/null 2>&1; then
                     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-                    echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+                    echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
                   fi
             - name: Install dist
-              run: ${{ matrix.install_dist.run }}
+              uses: ./.github/actions/setup-dist
+              with:
+                  host: ${{ matrix.host }}
             - name: Fetch local artifacts
               uses: actions/download-artifact@v8
               with:
@@ -73,16 +77,21 @@ jobs:
               run: |
                   ${{ matrix.packages_install }}
             - name: Build artifacts
+              shell: bash
               run: |
-                  dist build --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+                  # cargo-dist fetches axoupdater on every build, without a download cache.
+                  # Retrying reuses Cargo's compiled output if only packaging failed.
+                  bash .github/scripts/retry.sh bash -c 'dist build "$@" > dist-manifest.json' -- --print=linkage --output-format=json ${{ matrix.dist_args }}
                   echo "dist ran successfully"
             - id: cargo-dist
               name: Post-build
               shell: bash
               run: |
-                  echo "paths<<EOF" >> "$GITHUB_OUTPUT"
-                  dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
-                  echo "EOF" >> "$GITHUB_OUTPUT"
+                  {
+                      echo "paths<<EOF"
+                      dist print-upload-files-from-manifest --manifest dist-manifest.json
+                      echo "EOF"
+                  } >> "$GITHUB_OUTPUT"
 
                   cp dist-manifest.json "$BUILD_MANIFEST_NAME"
             - name: "Upload artifacts"

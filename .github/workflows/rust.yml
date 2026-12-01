@@ -13,17 +13,21 @@ env:
 jobs:
   feature-check:
     name: Check isolated feature (${{ matrix.feature }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         feature: [none, rtlsdr, airspy, hackrf, soapy, mqtt, ssh]
     steps:
       - uses: actions/checkout@v7
-      - name: Install native dependencies
+      # The other backends use pure-Rust USB/network stacks. Only Soapy needs
+      # a system SDK; recommended Soapy drivers are not needed for compilation.
+      - name: Install SoapySDR development dependencies
+        if: matrix.feature == 'soapy'
+        timeout-minutes: 5
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libsoapysdr-dev libssl-dev pkg-config cmake
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends libsoapysdr-dev pkg-config
       - name: Check each package without feature unification
         env:
           FEATURE: ${{ matrix.feature }}
