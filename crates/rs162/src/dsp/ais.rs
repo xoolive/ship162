@@ -526,11 +526,7 @@ impl AisDemodulatedMessage {
             70, 271, 145, 154, 160, 72, 60, 96,
         ];
 
-        if bit_len < ML[msg_type as usize - 1] {
-            return false;
-        }
-
-        true
+        bit_len >= ML[msg_type as usize - 1]
     }
 
     /// Convert an AIS demodulated message to one or more NMEA sentences (AIVDM), fragmenting if needed.
