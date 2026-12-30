@@ -98,7 +98,7 @@ Settings and sources can be stored in a TOML file. ship162 looks for configurati
 
 1. `$SHIP162_CONFIG` (environment variable)
 2. `$XDG_CONFIG_HOME/ship162/config.toml`
-3. `~/.config/ship162/config.toml`
+3. if `$XDG_CONFIG_HOME` is not set, `ship162/config.toml` in the default configuration directory of the platform: `~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows
 
 ```toml
 interactive = true

@@ -15,6 +15,10 @@
 ### Fixed
 
 - `signal_level` is now the mean power of the message in its channel, in dBFS (negative values). It was computed as `10 + log10(x)`, over the whole chunk rather than the message, and messages from channel A were given the level of channel B.
+- Fragmented NMEA sentences from I/Q sources take successive message identifiers (0 to 9) instead of always 1, so that clients do not mix the fragments of different messages.
+- A lost NMEA fragment no longer blocks its message identifier (later messages with another number of fragments were rejected), nor completes a later message. Fragments are assembled in order, separately for each channel.
+- Document where the configuration file is read on macOS and Windows when `$XDG_CONFIG_HOME` is not set.
+- `$SHIP162_CONFIG` replaces the default configuration file, which is no longer read (an invalid one prevented startup).
 
 ## [0.3.0] - 2026-11-09
 

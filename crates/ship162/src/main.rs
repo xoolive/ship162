@@ -133,23 +133,7 @@ async fn main() -> Result<()> {
 
     let mut options = Options::default();
 
-    let mut cfg_path = match std::env::var("XDG_CONFIG_HOME") {
-        Ok(xdg_config) => expanduser(PathBuf::from(xdg_config)),
-        Err(_) => dirs::config_dir().unwrap_or_default(),
-    };
-    cfg_path.push("ship162");
-    cfg_path.push("config.toml");
-
-    if cfg_path.exists() {
-        let string = fs::read_to_string(&cfg_path)
-            .await
-            .with_context(|| format!("failed to read config {}", cfg_path.display()))?;
-        options = toml::from_str(&string)
-            .with_context(|| format!("invalid config {}", cfg_path.display()))?;
-    }
-
-    if let Ok(config_file) = std::env::var("SHIP162_CONFIG") {
-        let path = expanduser(PathBuf::from(config_file));
+    if let Some(path) = config_path() {
         let string = fs::read_to_string(&path)
             .await
             .with_context(|| format!("failed to read config {}", path.display()))?;
@@ -1036,6 +1020,20 @@ fn validate_sources(sources: &[sources::Source]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The configuration file to read: `$SHIP162_CONFIG` (which must exist), else
+/// `ship162/config.toml` in `$XDG_CONFIG_HOME`, or in the platform's own
+/// configuration directory when that variable is not set.
+fn config_path() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("SHIP162_CONFIG") {
+        return Some(expanduser(PathBuf::from(path)));
+    }
+    let directory = match std::env::var("XDG_CONFIG_HOME") {
+        Ok(path) => expanduser(PathBuf::from(path)),
+        Err(_) => dirs::config_dir()?,
+    };
+    Some(directory.join("ship162").join("config.toml")).filter(|path| path.exists())
 }
 
 fn expanduser(path: PathBuf) -> PathBuf {

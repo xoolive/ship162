@@ -92,3 +92,52 @@ fn mixed_config_with_disabled_mqtt_explains_missing_feature() {
     assert!(error.contains("--features mqtt"), "{error}");
     assert!(!error.contains("untagged enum"), "{error}");
 }
+
+// Invalid files tell which one was read, without starting anything.
+#[cfg(unix)]
+#[test]
+fn config_files_are_searched_in_the_documented_order() {
+    let home = tempfile::tempdir().unwrap();
+    let write = |directory: &str, content: &str| {
+        let directory = home.path().join(directory).join("ship162");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("config.toml"), content).unwrap();
+    };
+    let run = |variables: &[(&str, &str)]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ship162"));
+        command
+            .arg("--help")
+            .current_dir(home.path())
+            .env_remove("SHIP162_CONFIG")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("HOME", home.path());
+        for (name, directory) in variables {
+            command.env(name, home.path().join(directory));
+        }
+        let output = command.output().unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    assert!(run(&[]).0, "no configuration file is not an error");
+
+    let default = if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    };
+    write(default, "invalid");
+    assert!(run(&[])
+        .1
+        .contains(&format!("{default}/ship162/config.toml")));
+
+    write("xdg", "invalid");
+    let xdg = ("XDG_CONFIG_HOME", "xdg");
+    assert!(run(&[xdg]).1.contains("xdg/ship162/config.toml"));
+
+    // An explicit file is the only one read
+    std::fs::write(home.path().join("valid.toml"), "").unwrap();
+    let (success, error) = run(&[xdg, ("SHIP162_CONFIG", "valid.toml")]);
+    assert!(success, "{error}");
+}

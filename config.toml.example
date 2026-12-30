@@ -4,7 +4,8 @@
 # Copy this file to one of the following locations:
 #   - $SHIP162_CONFIG (environment variable pointing to config file)
 #   - $XDG_CONFIG_HOME/ship162/config.toml
-#   - ~/.config/ship162/config.toml
+#   - if $XDG_CONFIG_HOME is not set, ship162/config.toml in ~/.config (Linux),
+#     ~/Library/Application Support (macOS) or %APPDATA% (Windows)
 
 # Output file for received AIS messages in JSON format
 # output = "/tmp/ais_messages.jsonl"

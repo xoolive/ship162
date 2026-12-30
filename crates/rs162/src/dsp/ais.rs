@@ -34,6 +34,7 @@ use num_complex::Complex;
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// AIS operates at 161.975 MHz (Channel A) and 162.025 MHz (Channel B)
@@ -48,6 +49,8 @@ pub const AIS_SAMPLE_RATE_288K: u32 = 288000;
 
 const MAX_AIS_LENGTH: usize = 128 * 8; // max bits in AIS message including FCS
 const MIN_TRAINING_BITS: usize = 18;
+/// Max payload characters per NMEA sentence, 56 being typical for AIVDM
+const MAX_FRAGMENT_LENGTH: usize = 56;
 const EXPECTED_CRC: u16 = 0xF0B8;
 
 /// AIS demodulated message
@@ -269,8 +272,8 @@ impl AisDemodulator {
             cgf_b: afc::SquareFreqOffsetCorrection::with_params(512, 187, false),
             fc_a: fir::FilterComplex::with_taps(fir::COHERENT_TAPS),
             fc_b: fir::FilterComplex::with_taps(fir::COHERENT_TAPS),
-            s_a: scatter::ScatterPLL::new(5), // this is 96000 / 9600 = 5
-            s_b: scatter::ScatterPLL::new(5), // this is 96000 / 9600 = 5
+            s_a: scatter::ScatterPLL::new(5), // 48000 / 9600 = 5
+            s_b: scatter::ScatterPLL::new(5), // 48000 / 9600 = 5
             // Initialize 5 phase search states (48kHz / 9600 baud = 5 samples per symbol)
             cd_ema_a: (0..5)
                 .map(|_| ema::PhaseSearchEMA::with_params(3))
@@ -629,12 +632,26 @@ impl AisDemodulatedMessage {
     }
 
     /// Convert an AIS demodulated message to one or more NMEA sentences (AIVDM), fragmenting if needed.
+    ///
+    /// Fragmented messages take successive sequential message identifiers (0 to
+    /// 9), so that receivers do not mix the fragments of different messages.
     pub fn encode_nmea(&self) -> Self {
+        static NEXT_ID: AtomicU8 = AtomicU8::new(0);
+        // Only fragmented messages use up an identifier
+        let id = if self.bits.len() * 8 > MAX_FRAGMENT_LENGTH * 6 {
+            NEXT_ID.fetch_add(1, Ordering::Relaxed) % 10
+        } else {
+            0
+        };
+        self.encode_nmea_with_id(id)
+    }
+
+    fn encode_nmea_with_id(&self, message_id: u8) -> Self {
         // 1. Encode bits to AIS 6-bit ASCII
         let payload = encode_ais_6bit_ascii(&self.bits);
 
-        // 2. Fragment payload (max 56 chars per fragment is typical for AIVDM)
-        let max_payload_len = 56;
+        // 2. Fragment payload
+        let max_payload_len = MAX_FRAGMENT_LENGTH;
         let mut sentences = Vec::new();
         let total_fragments = payload.len().div_ceil(max_payload_len) as u8;
 
@@ -657,7 +674,7 @@ impl AisDemodulatedMessage {
                 fragment_count: total_fragments,
                 fragment_number: i + 1,
                 message_id: if total_fragments > 1 {
-                    Some("1".to_string())
+                    Some(message_id.to_string())
                 } else {
                     None
                 },
@@ -764,7 +781,7 @@ fn ais_6bit_to_char(val: u8) -> char {
 
 #[cfg(test)]
 mod tests {
-    use crate::prelude::Message;
+    use crate::prelude::{Message, MessageAssembler};
 
     use super::*;
 
@@ -931,7 +948,7 @@ mod tests {
         assert!(msg.validate(), "AIS message should be valid");
 
         // Convert to NMEA sentences
-        let nmea_encoded = msg.encode_nmea();
+        let nmea_encoded = msg.encode_nmea_with_id(1);
         assert!(
             !nmea_encoded.nmea_sentences.is_empty(),
             "Should produce at least one NMEA sentence"
@@ -961,6 +978,28 @@ mod tests {
             assert_eq!(msg.callsign, "PE 9725");
         } else {
             panic!("Decoded message is not StaticAndVoyageData");
+        }
+    }
+
+    #[test]
+    fn interleaved_fragments_of_two_messages_are_not_mixed() {
+        let messages = [244_690_971_u32, 477_996_922].map(|mmsi| {
+            let mut message = message_with_mmsi(mmsi);
+            message.bits.resize(53, 0);
+            message.bits[0] = 5 << 2;
+            message
+        });
+        let [first, second] = messages.each_ref().map(|m| m.encode_nmea().nmea_sentences);
+        assert_eq!((first.len(), second.len()), (2, 2));
+        let mut assembler = MessageAssembler::new();
+        let mut received = Vec::new();
+        for sentence in [&first[0], &second[0], &first[1], &second[1]] {
+            let fragment = NmeaAisMessage::parse(sentence).unwrap();
+            received.extend(assembler.add_fragment(fragment).unwrap());
+        }
+        assert_eq!(received.len(), 2);
+        for (bits, message) in received.iter().zip(&messages) {
+            assert_eq!(bits[..53], message.bits[..]);
         }
     }
 
