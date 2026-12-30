@@ -44,7 +44,9 @@ runs:
             shasum -a 256 --check "${archive}.sha256"
           fi
           if [[ "$extension" == zip ]]; then
-            unzip -q "$archive"
+            # Windows' own bsdtar reads zip archives; Git Bash's GNU tar does
+            # not, and unzip is not on every runner image.
+            /c/Windows/System32/tar.exe -xf "$archive"
           else
             tar -xJf "$archive"
           fi
