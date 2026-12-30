@@ -50,6 +50,11 @@ impl ScatterPLL {
         }
     }
 
+    /// The timing phase that will take the next sample
+    pub(crate) fn next_phase(&self) -> usize {
+        self.last_symbol
+    }
+
     /// Scatter samples across timing phases (round-robin)
     pub fn receive_scatter(
         &mut self,

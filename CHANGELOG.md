@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- Messages from I/Q sources carry their signal-to-noise ratio (`snr`, dB) and carrier offset (`frequency_offset`, Hz) in `metadata`.
+- Receiver statistics for I/Q sources, once per second of signal: input level, clipping, noise floor of each AIS channel, levels and SNR of the messages, bursts detected and messages decoded, CPU load and, for live receivers, missing samples. They are shown in the sources panel (`S`) and published to the Redis topic `<topic>:sensors`. In `rs162`: `dsp::stats`, `AisIqSource::stats` and `AisAsyncIqSource::stats`.
+
+### Changed
+
+- `rs162::dsp::ais::AisDemodulatedMessage` has new fields, `snr` and `frequency_offset`.
+
+### Fixed
+
+- `signal_level` is now the mean power of the message in its channel, in dBFS (negative values). It was computed as `10 + log10(x)`, over the whole chunk rather than the message, and messages from channel A were given the level of channel B.
+
 ## [0.3.0] - 2026-11-09
 
 ### Compatibility

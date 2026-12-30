@@ -860,8 +860,15 @@ pub struct Reception {
     /// The source label, e.g. `tcp://153.44.253.27:5631`
     pub source: String,
     pub timestamp: f64,
+    /// Mean power of the message in its channel, in dBFS (I/Q sources)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal_level: Option<f32>,
+    /// Level above the noise floor of the channel, in dB (I/Q sources)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snr: Option<f32>,
+    /// Carrier offset from the centre of the channel, in Hz (I/Q sources)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frequency_offset: Option<f32>,
     /// Identifies the configured source: two receptions from the same one are never merged
     #[serde(skip)]
     pub source_id: Option<SourceId>,
@@ -882,7 +889,7 @@ impl TimedMessage {
             mmsi_info: None,
             nmea_sentences: vec![],
             payload,
-            metadata: vec![runtime.reception(timestamp, None)],
+            metadata: vec![runtime.reception(timestamp)],
         }
     }
 }

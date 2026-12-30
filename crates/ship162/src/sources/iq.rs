@@ -10,19 +10,22 @@ use crate::{
     status::{SourceRuntime, SourceStatus},
 };
 
-pub struct Source {
+pub struct Source<'a> {
     tx: Sender<TimedMessage>,
     source: AisAsyncIqSource,
-    /// Template for the metadata of each message
-    reception: Reception,
+    runtime: &'a SourceRuntime,
 }
 
-impl Source {
-    pub fn new(tx: Sender<TimedMessage>, source: AisAsyncIqSource, reception: Reception) -> Self {
+impl<'a> Source<'a> {
+    pub fn new(
+        tx: Sender<TimedMessage>,
+        source: AisAsyncIqSource,
+        runtime: &'a SourceRuntime,
+    ) -> Self {
         Self {
             tx,
             source,
-            reception,
+            runtime,
         }
     }
 
@@ -33,14 +36,31 @@ impl Source {
     }
 
     pub async fn run(&mut self) -> anyhow::Result<()> {
-        while let Some(msg_res) = self.source.next().await {
-            let msg = msg_res?;
+        let mut stats = self.source.stats();
+        let mut stats_open = true;
+        loop {
+            let msg = tokio::select! {
+                changed = stats.changed(), if stats_open => {
+                    stats_open = changed.is_ok();
+                    if stats_open {
+                        if let Some(demod) = stats.borrow_and_update().clone() {
+                            self.runtime.report_stats(demod);
+                        }
+                    }
+                    continue;
+                }
+                msg = self.source.next() => match msg {
+                    Some(msg) => msg?,
+                    None => break,
+                },
+            };
             let encoded = msg.encode_nmea();
             if let Some(ais_msg) = encoded.decode() {
                 let reception = Reception {
-                    timestamp: encoded.timestamp,
                     signal_level: Some(encoded.signal_level),
-                    ..self.reception.clone()
+                    snr: encoded.snr,
+                    frequency_offset: Some(encoded.frequency_offset),
+                    ..self.runtime.reception(encoded.timestamp)
                 };
                 let sentence = super::TimedMessage {
                     timestamp: encoded.timestamp,
@@ -86,7 +106,7 @@ pub async fn supervise<F, Fut>(
             Ok(source) => {
                 runtime.report(SourceStatus::Connected);
                 // Keep ownership outside select!: dropping run() must not skip stop/join.
-                let mut source = Source::new(tx.clone(), source, runtime.reception(0.0, None));
+                let mut source = Source::new(tx.clone(), source, &runtime);
                 let outcome = tokio::select! {
                     biased;
                     _ = shutdown.recv() => None,
@@ -172,11 +192,8 @@ mod tests {
     #[tokio::test]
     async fn read_errors_reach_the_application() {
         let (tx, _rx) = mpsc::channel(1);
-        let mut source = Source::new(
-            tx,
-            fake_source(Some("injected read failure")),
-            runtime().0.reception(0.0, None),
-        );
+        let (runtime, _statuses) = runtime();
+        let mut source = Source::new(tx, fake_source(Some("injected read failure")), &runtime);
         assert!(source
             .run()
             .await

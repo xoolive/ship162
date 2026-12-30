@@ -19,6 +19,8 @@ async fn main() -> Result<()> {
                 if let Some(ais_msg) = msg.decode() {
                     let output = json!({
                         "signal_level": msg.signal_level,
+                        "snr": msg.snr,
+                        "frequency_offset": msg.frequency_offset,
                         "timestamp": msg.timestamp,
                         "channel": msg.channel,
                         "message": ais_msg

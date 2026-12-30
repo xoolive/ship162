@@ -41,7 +41,9 @@ use crate::sources::iq::supervise;
 use crate::sources::mqtt::MqttSource;
 use crate::sources::tcp::TcpSource;
 use crate::sources::websocket::WsSource;
-use crate::status::{ReconnectingSource, RetryPolicy, SourceEvent, SourceId, SourceRuntime};
+use crate::status::{
+    ReconnectingSource, RetryPolicy, SourceEvent, SourceId, SourceRuntime, SourceStats,
+};
 use crate::tui::{Event, EventHandler};
 use rs162::sources::AisAsyncIqSource;
 
@@ -315,6 +317,29 @@ async fn main() -> Result<()> {
         }
     });
 
+    // Receiver statistics of I/Q sources. Losing some while Redis is down does
+    // not matter: no retry, and no effect on the messages.
+    let (stats_tx, mut stats_rx) = mpsc::unbounded_channel::<SourceStats>();
+    let stats_state = state.clone();
+    let mut stats_connect = redis_connect.clone();
+    let stats_topic = format!("{redis_topic}:sensors");
+    let stats_handle = tokio::spawn(async move {
+        while let Some(stats) = stats_rx.recv().await {
+            if let Some(connection) = &mut stats_connect {
+                match serde_json::to_string(&stats) {
+                    Ok(json) => {
+                        if let Err(error) = connection.publish::<_, _, ()>(&stats_topic, json).await
+                        {
+                            tracing::debug!(%error, "Redis publish of statistics failed");
+                        }
+                    }
+                    Err(error) => warn!(%error, "Unable to serialize statistics"),
+                }
+            }
+            stats_state.lock().await.set_source_stats(stats);
+        }
+    });
+
     let (tx, mut rx) = tokio::sync::mpsc::channel(10);
     // With several sources, receptions of the same message are merged before
     // processing. The deduplication task owns the processing sender.
@@ -543,7 +568,8 @@ async fn main() -> Result<()> {
                     format!("rtlsdr://{device:?}"),
                     source_status_tx,
                     RetryPolicy::default(),
-                );
+                )
+                .with_stats(stats_tx.clone());
                 tokio::spawn(supervise(
                     rtl_clone,
                     runtime,
@@ -581,7 +607,8 @@ async fn main() -> Result<()> {
                     format!("soapy://{args}"),
                     source_status_tx,
                     RetryPolicy::default(),
-                );
+                )
+                .with_stats(stats_tx.clone());
                 tokio::spawn(supervise(
                     soapy_clone,
                     runtime,
@@ -626,7 +653,8 @@ async fn main() -> Result<()> {
                     format!("airspy://{device:?}"),
                     source_status_tx,
                     RetryPolicy::default(),
-                );
+                )
+                .with_stats(stats_tx.clone());
                 tokio::spawn(supervise(
                     airspy_clone,
                     runtime,
@@ -700,7 +728,8 @@ async fn main() -> Result<()> {
                     format!("hackrf://{device_index}"),
                     source_status_tx,
                     RetryPolicy::default(),
-                );
+                )
+                .with_stats(stats_tx.clone());
                 tokio::spawn(supervise(
                     hackrf_clone,
                     runtime,
@@ -728,7 +757,8 @@ async fn main() -> Result<()> {
                     format!("file://{file}"),
                     source_status_tx,
                     RetryPolicy::default(),
-                );
+                )
+                .with_stats(stats_tx.clone());
                 tokio::spawn(supervise(
                     file_clone,
                     runtime,
@@ -770,6 +800,7 @@ async fn main() -> Result<()> {
 
     // Only the source tasks own senders now: all finite sources ending closes rx.
     drop(tx);
+    drop(stats_tx);
 
     // Create event handler and UI task if in interactive mode
     let ui_handle = if let Some(mut terminal) = terminal {
@@ -919,6 +950,9 @@ async fn main() -> Result<()> {
         }
     }
     drop(status_tx);
+    if tokio::time::timeout(timeout, stats_handle).await.is_err() {
+        warn!("Statistics not published before the end");
+    }
     // Every source reporter is now dropped; drain status events before deciding
     // whether EOF was successful or a finite source failed.
     let status_result = status_handle.await.context("source status task failed");

@@ -66,6 +66,8 @@ pub struct SquareFreqOffsetCorrection {
     window: usize,
     /// Enables wide search mode for larger offsets
     wide: bool,
+    /// Frequency offset of the signal (Hz) in each block of the last output
+    offsets: Vec<f32>,
 }
 
 impl SquareFreqOffsetCorrection {
@@ -81,7 +83,14 @@ impl SquareFreqOffsetCorrection {
             count: 0,
             window,
             wide,
+            offsets: Vec::new(),
         }
+    }
+
+    /// Frequency offset of the signal, in Hz, estimated for one sample of the
+    /// last output of [`Stream::receive`]
+    pub(crate) fn offset_hz(&self, sample: usize) -> f32 {
+        self.offsets.get(sample / self.n).copied().unwrap_or(0.0)
     }
 
     fn correct_frequency(&mut self) -> f32 {
@@ -151,6 +160,7 @@ impl SquareFreqOffsetCorrection {
 impl Stream<Complex<f32>, Complex<f32>> for SquareFreqOffsetCorrection {
     fn receive(&mut self, data: &[Complex<f32>], tag: &mut Tag) -> Vec<Complex<f32>> {
         let mut result = Vec::new();
+        self.offsets.clear();
 
         if self.fft_data.len() < self.n {
             self.fft_data.resize(self.n, Complex::new(0.0, 0.0));
@@ -170,6 +180,8 @@ impl Stream<Complex<f32>, Complex<f32>> for SquareFreqOffsetCorrection {
             if self.count == self.n {
                 // TODO yield together with tag here
                 tag.ppm = self.correct_frequency();
+                // The correction, in ppm of 162 MHz, opposes the offset
+                self.offsets.push(-tag.ppm * 162.0);
                 result.extend_from_slice(&self.output);
                 self.count = 0;
             }

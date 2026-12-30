@@ -5,11 +5,13 @@
 use desperado::{IqAsyncSource, IqFormat, IqSource, Result};
 use futures::stream::StreamExt;
 use futures::Stream as FuturesStream;
-use std::collections::VecDeque;
+use num_complex::Complex;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use tokio::sync::mpsc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, watch};
 
 #[cfg(any(feature = "rtlsdr", feature = "soapy", feature = "hackrf"))]
 use desperado::DeviceConfig;
@@ -34,6 +36,7 @@ use desperado::soapy::SoapyConfig;
 
 use crate::dsp::ais::{AisDemodulatedMessage, AisDemodulator};
 use crate::dsp::sample_rate::SampleRateAdapter;
+use crate::dsp::stats::{DemodStats, DemodStatsTracker};
 
 const DEFAULT_CHUNK_SAMPLES: usize = 8192;
 const AIS_FREQ: u32 = 162_000_000;
@@ -44,10 +47,48 @@ const RTLSDR_GAIN: f64 = 49.6; // Maximum gain for RTL-SDR
 #[cfg(feature = "soapy")]
 const SOAPY_GAIN: f64 = 49.6; // Maximum gain, same as RTL-SDR
 
+/// Resampling, demodulation and statistics, for both kinds of sources
+struct Pipeline {
+    adapter: SampleRateAdapter,
+    demodulator: AisDemodulator,
+    tracker: DemodStatsTracker,
+}
+
+impl Pipeline {
+    fn new(sample_rate: u32) -> Self {
+        Self {
+            adapter: SampleRateAdapter::new(sample_rate),
+            demodulator: AisDemodulator::new(),
+            tracker: DemodStatsTracker::new(f64::from(sample_rate)),
+        }
+    }
+
+    /// Messages of one chunk, and the statistics when a second is complete.
+    /// `arrival` is the time of a live chunk, `None` for recordings.
+    fn process(
+        &mut self,
+        samples: &[Complex<f32>],
+        arrival: Option<Instant>,
+    ) -> (HashSet<AisDemodulatedMessage>, Option<DemodStats>) {
+        let start = Instant::now();
+        // Convert to 96 kHz using adapter
+        let samples_96k = self.adapter.process(samples);
+        let (messages, report) = self.demodulator.demodulate_with_report(&samples_96k);
+        let busy = start.elapsed();
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |now| now.as_secs_f64());
+        let stats = self
+            .tracker
+            .record(samples, report, busy, timestamp, arrival);
+        (messages, stats)
+    }
+}
+
 pub struct AisIqSource {
     source: IqSource,
-    demodulator: AisDemodulator,
-    adapter: SampleRateAdapter,
+    pipeline: Pipeline,
+    stats: Option<DemodStats>,
     message_buffer: VecDeque<AisDemodulatedMessage>,
 }
 
@@ -55,10 +96,15 @@ impl AisIqSource {
     pub fn new(source: IqSource, sample_rate: u32) -> Self {
         Self {
             source,
-            demodulator: AisDemodulator::new(),
-            adapter: SampleRateAdapter::new(sample_rate),
+            pipeline: Pipeline::new(sample_rate),
+            stats: None,
             message_buffer: VecDeque::new(),
         }
+    }
+
+    /// Statistics over the last complete second of signal
+    pub fn stats(&self) -> Option<&DemodStats> {
+        self.stats.as_ref()
     }
 
     pub fn from_file<P: AsRef<Path>>(path: P, sample_rate: u32, format: IqFormat) -> Result<Self> {
@@ -132,10 +178,10 @@ impl AisIqSource {
         loop {
             match self.source.next() {
                 Some(Ok(samples)) => {
-                    // Convert to 96 kHz using adapter
-                    let samples_96k = self.adapter.process(&samples);
-
-                    let messages = self.demodulator.demodulate(&samples_96k);
+                    let (messages, stats) = self.pipeline.process(&samples, None);
+                    if stats.is_some() {
+                        self.stats = stats;
+                    }
                     self.message_buffer.extend(messages);
                     if let Some(msg) = self.message_buffer.pop_front() {
                         return Some(Ok(msg));
@@ -163,6 +209,7 @@ impl Iterator for AisIqSource {
 pub struct AisAsyncIqSource {
     pub handle: tokio::task::JoinHandle<()>,
     rx: mpsc::Receiver<Result<AisDemodulatedMessage>>,
+    stats: watch::Receiver<Option<DemodStats>>,
 }
 
 impl AisAsyncIqSource {
@@ -170,7 +217,21 @@ impl AisAsyncIqSource {
         handle: tokio::task::JoinHandle<()>,
         rx: mpsc::Receiver<Result<AisDemodulatedMessage>>,
     ) -> Self {
-        Self { handle, rx }
+        let (_, stats) = watch::channel(None);
+        Self { handle, rx, stats }
+    }
+
+    fn spawn(source: IqAsyncSource, sample_rate: u32) -> Self {
+        let (tx, rx) = mpsc::channel(32);
+        let (stats_tx, stats) = watch::channel(None);
+        let handle = spawn_demodulator(source, tx, stats_tx, sample_rate);
+        Self { handle, rx, stats }
+    }
+
+    /// Statistics over the last complete second of signal, updated until the
+    /// source ends
+    pub fn stats(&self) -> watch::Receiver<Option<DemodStats>> {
+        self.stats.clone()
     }
 
     /// Close the consumer and wait for the demodulator to stop its IQ source.
@@ -179,69 +240,49 @@ impl AisAsyncIqSource {
         (&mut self.handle).await
     }
 
-    pub fn from_file<P: AsRef<Path>>(
+    pub async fn from_file<P: AsRef<Path>>(
         path: P,
         sample_rate: u32,
         format: IqFormat,
-    ) -> impl std::future::Future<Output = Result<AisAsyncIqSource>> {
-        let (tx, rx) = mpsc::channel::<Result<AisDemodulatedMessage>>(32);
-        async move {
-            let source = IqAsyncSource::from_file(
-                path,
-                AIS_FREQ,
-                sample_rate,
-                DEFAULT_CHUNK_SAMPLES,
-                format,
-            )
-            .await?;
-            let handle = spawn_demodulator_task(source, tx, sample_rate);
-            Ok(Self { handle, rx })
-        }
+    ) -> Result<AisAsyncIqSource> {
+        let source =
+            IqAsyncSource::from_file(path, AIS_FREQ, sample_rate, DEFAULT_CHUNK_SAMPLES, format)
+                .await?;
+        Ok(Self::spawn(source, sample_rate))
     }
 
     pub fn from_stdin(sample_rate: u32, format: IqFormat) -> AisAsyncIqSource {
-        let (tx, rx) = mpsc::channel::<Result<AisDemodulatedMessage>>(32);
         let source =
             IqAsyncSource::from_stdin(AIS_FREQ, sample_rate, DEFAULT_CHUNK_SAMPLES, format);
-        let handle = spawn_demodulator_task(source, tx, sample_rate);
-        AisAsyncIqSource { handle, rx }
+        Self::spawn(source, sample_rate)
     }
 
-    pub fn from_tcp(
+    pub async fn from_tcp(
         addr: &str,
         port: u16,
         sample_rate: u32,
         format: IqFormat,
-    ) -> impl std::future::Future<Output = Result<AisAsyncIqSource>> + '_ {
-        let addr = addr.to_string();
-        let (tx, rx) = mpsc::channel::<Result<AisDemodulatedMessage>>(32);
-        async move {
-            let source = IqAsyncSource::from_tcp(
-                &addr,
-                port,
-                AIS_FREQ,
-                sample_rate,
-                DEFAULT_CHUNK_SAMPLES,
-                format,
-            )
-            .await?;
-            let handle = spawn_demodulator_task(source, tx, sample_rate);
-            Ok(AisAsyncIqSource { handle, rx })
-        }
+    ) -> Result<AisAsyncIqSource> {
+        let source = IqAsyncSource::from_tcp(
+            addr,
+            port,
+            AIS_FREQ,
+            sample_rate,
+            DEFAULT_CHUNK_SAMPLES,
+            format,
+        )
+        .await?;
+        Ok(Self::spawn(source, sample_rate))
     }
 
     /// Create an async AIS IQ source from a DeviceConfig for SDR devices
     #[cfg(any(feature = "rtlsdr", feature = "soapy", feature = "hackrf"))]
-    pub fn from_device_config(
+    pub async fn from_device_config(
         config: DeviceConfig,
         sample_rate: u32,
-    ) -> impl std::future::Future<Output = Result<AisAsyncIqSource>> {
-        let (tx, rx) = mpsc::channel::<Result<AisDemodulatedMessage>>(32);
-        async move {
-            let source = IqAsyncSource::from_device_config(&config).await?;
-            let handle = spawn_demodulator_task(source, tx, sample_rate);
-            Ok(AisAsyncIqSource { handle, rx })
-        }
+    ) -> Result<AisAsyncIqSource> {
+        let source = IqAsyncSource::from_device_config(&config).await?;
+        Ok(Self::spawn(source, sample_rate))
     }
 
     #[cfg(feature = "rtlsdr")]
@@ -283,7 +324,7 @@ impl AisAsyncIqSource {
     }
 
     #[cfg(feature = "airspy")]
-    pub fn from_airspy(
+    pub async fn from_airspy(
         device: AirspyDeviceSelector,
         sample_rate: u32,
         gain: Gain,
@@ -291,7 +332,7 @@ impl AisAsyncIqSource {
         lna_gain: Option<u8>,
         mixer_gain: Option<u8>,
         vga_gain: Option<u8>,
-    ) -> impl std::future::Future<Output = Result<AisAsyncIqSource>> {
+    ) -> Result<AisAsyncIqSource> {
         let airspy_config = AirspyConfig {
             device,
             center_freq: AIS_FREQ,
@@ -304,12 +345,8 @@ impl AisAsyncIqSource {
             vga_gain,
             gain_mode: AirspyGainMode::default(),
         };
-        let (tx, rx) = mpsc::channel::<Result<AisDemodulatedMessage>>(32);
-        async move {
-            let source = IqAsyncSource::Airspy(AsyncAirspySdrReader::new(&airspy_config)?);
-            let handle = spawn_demodulator_task(source, tx, sample_rate);
-            Ok(AisAsyncIqSource { handle, rx })
-        }
+        let source = IqAsyncSource::Airspy(AsyncAirspySdrReader::new(&airspy_config)?);
+        Ok(Self::spawn(source, sample_rate))
     }
 
     #[cfg(feature = "hackrf")]
@@ -342,14 +379,30 @@ impl FuturesStream for AisAsyncIqSource {
 }
 
 pub fn spawn_demodulator_task(
-    mut source: IqAsyncSource,
+    source: IqAsyncSource,
     tx: mpsc::Sender<Result<AisDemodulatedMessage>>,
     sample_rate: u32,
 ) -> tokio::task::JoinHandle<()> {
+    spawn_demodulator(source, tx, watch::channel(None).0, sample_rate)
+}
+
+fn spawn_demodulator(
+    mut source: IqAsyncSource,
+    tx: mpsc::Sender<Result<AisDemodulatedMessage>>,
+    stats_tx: watch::Sender<Option<DemodStats>>,
+    sample_rate: u32,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        // Create sample rate adapter and demodulator
-        let mut adapter = SampleRateAdapter::new(sample_rate);
-        let mut demodulator = AisDemodulator::new();
+        let mut pipeline = Pipeline::new(sample_rate);
+        // File/stdin/TCP readers have no hardware: neither workers to join at
+        // the end, nor a sample clock to compare with ours.
+        let live = !matches!(
+            source,
+            IqAsyncSource::IqAsyncFile(_)
+                | IqAsyncSource::IqAsyncZstdFile(_)
+                | IqAsyncSource::IqAsyncStdin(_)
+                | IqAsyncSource::IqAsyncTcp(_)
+        );
 
         'read: loop {
             // Closing the AIS consumer must also wake an idle/stalled IQ reader.
@@ -360,9 +413,11 @@ pub fn spawn_demodulator_task(
             };
             match chunk {
                 Some(Ok(samples)) => {
-                    // Convert to 96 kHz using adapter
-                    let samples_96k = adapter.process(&samples);
-                    let messages = demodulator.demodulate(&samples_96k);
+                    let arrival = live.then(Instant::now);
+                    let (messages, stats) = pipeline.process(&samples, arrival);
+                    if stats.is_some() {
+                        stats_tx.send_replace(stats);
+                    }
                     for msg in messages {
                         if tx.send(Ok(msg)).await.is_err() {
                             break 'read;
@@ -376,19 +431,42 @@ pub fn spawn_demodulator_task(
                 None => break,
             }
         }
-        // File/stdin/TCP readers have no background hardware workers to join.
-        if !matches!(
-            source,
-            IqAsyncSource::IqAsyncFile(_)
-                | IqAsyncSource::IqAsyncZstdFile(_)
-                | IqAsyncSource::IqAsyncStdin(_)
-                | IqAsyncSource::IqAsyncTcp(_)
-        ) {
+        if live {
             if let Err(error) = source.stop().await {
                 tracing::warn!(%error, "Unable to stop IQ source cleanly");
             }
         }
     })
+}
+
+#[cfg(test)]
+mod stats_tests {
+    use super::*;
+
+    #[test]
+    fn statistics_account_for_every_message() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/ais_96k.bin");
+        let source = IqSource::from_file(path, AIS_FREQ, 96_000, 8192, IqFormat::Cu8).unwrap();
+        let mut pipeline = Pipeline::new(96_000);
+        // Complete the last second with silence, to get its snapshot
+        let silence = vec![Complex::new(0.0, 0.0); 8192];
+        let chunks = source
+            .map(|chunk| chunk.unwrap())
+            .chain(std::iter::repeat_n(silence, 12));
+        let (mut decoded, mut counted, mut frames) = (0, 0, 0);
+        for chunk in chunks {
+            let (messages, stats) = pipeline.process(&chunk, None);
+            decoded += messages.len() as u64;
+            if let Some(stats) = stats {
+                counted += stats.messages;
+                frames += stats.frames_detected;
+                assert_eq!(stats.sample_deficit, None);
+            }
+        }
+        assert_eq!(decoded, 56);
+        assert_eq!(counted, decoded);
+        assert!(frames >= decoded, "{frames} frames for {decoded} messages");
+    }
 }
 
 #[cfg(test)]

@@ -312,6 +312,39 @@ ship162 --serve-tcp 0.0.0.0:5631 rtlsdr://
 ship162 --serve-udp 0.0.0.0:5632 rtlsdr://
 ```
 
+### Signal quality
+
+Messages from SDR and I/Q file sources carry reception figures. `signal_level`
+is the mean power of the message in its channel, in dBFS; each entry of
+`metadata` repeats it, with:
+
+- `snr`: level above the noise floor of the channel over the last second, in dB
+  (absent during the first 100 ms of signal);
+- `frequency_offset`: offset of the carrier from the centre of the channel, in
+  Hz, transmitter and receiver errors together.
+
+Statistics are also computed for every second of signal. The sources panel (`S`
+in interactive mode) summarises them, and `--redis-url` publishes the latest
+ones on the message topic followed by `:sensors` (`ship162:sensors` by default):
+
+```json
+{"source": "file://ais.iq", "demod": {"input_level": -28.45, "snr": 18.84, "messages": 1, ...}}
+```
+
+| Field                         | Meaning                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `timestamp`, `duration`       | end and duration of the window, in seconds                                   |
+| `sample_rate`                 | nominal sample rate                                                          |
+| `input_level`                 | mean power over the whole captured band (dBFS)                               |
+| `clipped`                     | fraction of samples with I or Q above 98% of full scale                      |
+| `signal`                      | `p10`, `p50`, `p90` and `max` level of the messages (dBFS)                   |
+| `snr`                         | median signal-to-noise ratio of the messages (dB)                            |
+| `strong_signals`              | messages above -3 dBFS: if many, the gain is probably too high               |
+| `frames_detected`, `messages` | bursts whose start was found, then messages passing the CRC                  |
+| `cpu_load`                    | demodulation time over signal duration: above 1, the receiver cannot keep up |
+| `sample_deficit`              | live receivers only: samples missing since the start                         |
+| `channel_a`, `channel_b`      | `noise_floor` (dBFS), `frames_detected` and `messages` of each channel       |
+
 ### Deduplication
 
 With several sources, the same message is often received more than once: by
