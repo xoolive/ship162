@@ -14,7 +14,7 @@ name = "ship162"
 path = "src/main.rs"
 
 [features]
-default = ['rtlsdr', 'airspy', 'hackrf', 'ssh', 'aisstream']
+default = ['rtlsdr', 'airspy', 'hackrf', 'ssh', 'aisstream', 'mqtt']
 airspy = ['desperado/airspy', 'rs162/airspy']
 hackrf = ['desperado/hackrf', 'rs162/hackrf']
 rtlsdr = ['desperado/rtlsdr', 'rs162/rtlsdr']

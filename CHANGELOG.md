@@ -9,6 +9,7 @@
 
 ### Changed
 
+- The `mqtt` feature of `ship162` is enabled by default: `cargo install ship162` now includes the MQTT source.
 - `rs162::dsp::ais::AisDemodulatedMessage` has new fields, `snr` and `frequency_offset`.
 
 ### Fixed

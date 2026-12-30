@@ -40,16 +40,10 @@ yay -S ship162-bin
 
 ### Building from source
 
-The default build includes RTL-SDR, Airspy, HackRF, and SSH support:
+The default build includes RTL-SDR, Airspy, HackRF, SSH, aisstream.io, and MQTT support, without any C dependency for MQTT (it uses the pure-Rust [rumqttc](https://github.com/bytebeamio/rumqtt) client):
 
 ```sh
 cargo install --git https://github.com/xoolive/ship162
-```
-
-Prebuilt binaries include MQTT support. When building from source it is opt-in (it uses the pure-Rust [rumqttc](https://github.com/bytebeamio/rumqtt) client, no C toolchain needed):
-
-```sh
-cargo install ship162 --features mqtt
 ```
 
 ### Linux: detach the kernel DVB driver
@@ -170,8 +164,7 @@ gain = { LNA = 13, MIX = 3, VGA = 13 }
 This is equivalent to `soapy = "driver=airspy"` with a source-level sample rate.
 Conflicting nested and source-level rates are rejected for either backend.
 These forms do not enable optional backends: SoapySDR still requires
-`--features soapy` (not in prebuilt binaries), and MQTT requires `--features mqtt`
-when building from source (prebuilt binaries include it).
+`--features soapy` (not in prebuilt binaries).
 Unsupported backends and malformed settings are reported by source/field name,
 rather than a generic untagged-enum error.
 
@@ -275,7 +268,7 @@ The `vessels-v2/status` service-status topic is received with the wildcard
 subscription but is not AIS data. It is ignored without emitting parse warnings;
 malformed location/metadata messages still produce diagnostics.
 
-Included in prebuilt binaries; from source, requires `--features mqtt`. Connects to the [Finnish Digitraffic](https://www.digitraffic.fi/en/marine-traffic/) broker by default, over secure websockets. On hosts that only reach the Internet through an HTTP proxy, set `https_proxy` (and `no_proxy` for hosts to reach directly): the connection then goes through a `CONNECT` tunnel.
+Enabled by default with the `mqtt` feature. Connects to the [Finnish Digitraffic](https://www.digitraffic.fi/en/marine-traffic/) broker by default, over secure websockets. On hosts that only reach the Internet through an HTTP proxy, set `https_proxy` (and `no_proxy` for hosts to reach directly): the connection then goes through a `CONNECT` tunnel.
 
 ```toml
 [[sources]]
