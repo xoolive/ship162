@@ -19,6 +19,7 @@
 - A lost NMEA fragment no longer blocks its message identifier (later messages with another number of fragments were rejected), nor completes a later message. Fragments are assembled in order, separately for each channel.
 - Document where the configuration file is read on macOS and Windows when `$XDG_CONFIG_HOME` is not set.
 - `$SHIP162_CONFIG` replaces the default configuration file, which is no longer read (an invalid one prevented startup).
+- MQTT messages no longer give unavailable values as real ones (course 360, speed 102.3, rate of turn -128, position 181/91, IMO number 0), and their rate of turn is in degrees per minute, as for the other sources, instead of the raw AIS indicator.
 
 ## [0.3.0] - 2026-11-09
 
