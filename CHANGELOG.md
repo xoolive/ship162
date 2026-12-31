@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+
+- Messages from I/Q sources carry their signal-to-noise ratio (`snr`, dB) and carrier offset (`frequency_offset`, Hz) in `metadata`.
+- Receiver statistics for I/Q sources, once per second of signal: input level, clipping, noise floor of each AIS channel, levels and SNR of the messages, bursts detected and messages decoded, CPU load and, for live receivers, missing samples. They are shown in the sources panel (`S`) and published to the Redis topic `<topic>:sensors`. In `rs162`: `dsp::stats`, `AisIqSource::stats` and `AisAsyncIqSource::stats`.
+
+### Changed
+
+- The `mqtt` feature of `ship162` is enabled by default: `cargo install ship162` now includes the MQTT source.
+- `rs162::dsp::ais::AisDemodulatedMessage` has new fields, `snr` and `frequency_offset`.
+
+### Fixed
+
+- `signal_level` is now the mean power of the message in its channel, in dBFS (negative values). It was computed as `10 + log10(x)`, over the whole chunk rather than the message, and messages from channel A were given the level of channel B.
+- Fragmented NMEA sentences from I/Q sources take successive message identifiers (0 to 9) instead of always 1, so that clients do not mix the fragments of different messages.
+- A lost NMEA fragment no longer blocks its message identifier (later messages with another number of fragments were rejected), nor completes a later message. Fragments are assembled in order, separately for each channel.
+- Document where the configuration file is read on macOS and Windows when `$XDG_CONFIG_HOME` is not set.
+- `$SHIP162_CONFIG` replaces the default configuration file, which is no longer read (an invalid one prevented startup).
+- MQTT messages no longer give unavailable values as real ones (course 360, speed 102.3, rate of turn -128, position 181/91, IMO number 0), and their rate of turn is in degrees per minute, as for the other sources, instead of the raw AIS indicator.
+
 ## [0.3.0] - 2026-11-09
 
 ### Compatibility

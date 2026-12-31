@@ -1,3 +1,4 @@
+use rs162::dsp::stats::DemodStats;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::{
@@ -68,14 +69,38 @@ fn status_color(status: &SourceStatus) -> Color {
     }
 }
 
+/// Reception over the last second: noise per channel, SNR, frames decoded
+fn stats_summary(stats: &DemodStats) -> String {
+    let db = |value: Option<f32>| value.map_or("–".to_string(), |v| format!("{v:.0}"));
+    let mut summary = format!(
+        "noise A {} B {} dBFS · SNR {} dB · {}/{} frames",
+        db(stats.channel_a.noise_floor),
+        db(stats.channel_b.noise_floor),
+        db(stats.snr),
+        stats.messages,
+        stats.frames_detected,
+    );
+    if stats.clipped > 0.0 {
+        summary.push_str(&format!(" · clipped {:.2}%", stats.clipped * 100.0));
+    }
+    summary
+}
+
 fn render_sources(frame: &mut Frame, area: Rect, state: &AppState) {
     let lines: Vec<Line> = state
         .source_statuses()
         .map(|event| {
-            Line::styled(
+            let mut line = Line::styled(
                 event.to_string(),
                 Style::new().fg(status_color(event.status())),
-            )
+            );
+            if let Some(stats) = state.source_stats(event) {
+                line.push_span(Span::styled(
+                    format!("  {}", stats_summary(&stats.demod)),
+                    Style::new().fg(tailwind::SLATE.c400),
+                ));
+            }
+            line
         })
         .collect();
     frame.render_widget(
@@ -541,6 +566,36 @@ mod tests {
         let mut report = Vec::new();
         diagnostics::write_report(&state.diagnostics, &mut report).unwrap();
         assert!(String::from_utf8(report).unwrap().contains("disk full"));
+    }
+
+    #[test]
+    fn statistics_are_summarised_per_source() {
+        let channel = |noise_floor| rs162::dsp::stats::ChannelStats {
+            noise_floor,
+            ..Default::default()
+        };
+        let mut stats = DemodStats {
+            timestamp: 0.0,
+            duration: 1.0,
+            sample_rate: 96_000.0,
+            input_level: -28.0,
+            clipped: 0.0,
+            signal: None,
+            snr: Some(18.8),
+            strong_signals: 0,
+            frames_detected: 14,
+            messages: 12,
+            cpu_load: 0.01,
+            sample_deficit: None,
+            channel_a: channel(Some(-40.3)),
+            channel_b: channel(None),
+        };
+        assert_eq!(
+            stats_summary(&stats),
+            "noise A -40 B – dBFS · SNR 19 dB · 12/14 frames"
+        );
+        stats.clipped = 0.015;
+        assert!(stats_summary(&stats).ends_with("clipped 1.50%"));
     }
 
     #[test]

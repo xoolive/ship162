@@ -71,6 +71,14 @@ fn filename_inferred_rate_decodes_the_96khz_ais_fixture() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(messages.len(), 56);
+    for message in &messages {
+        let level = message["signal_level"].as_f64().unwrap();
+        assert!((-60.0..=3.0).contains(&level), "{level} is not in dBFS");
+        assert!(message["metadata"][0]["frequency_offset"].is_number());
+    }
+    // The noise floor is known after 100 ms of signal
+    let last = &messages.last().unwrap()["metadata"][0];
+    assert!(last["snr"].as_f64().unwrap() > 0.0);
 }
 
 #[test]

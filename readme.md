@@ -40,16 +40,10 @@ yay -S ship162-bin
 
 ### Building from source
 
-The default build includes RTL-SDR, Airspy, HackRF, and SSH support:
+The default build includes RTL-SDR, Airspy, HackRF, SSH, aisstream.io, and MQTT support, without any C dependency for MQTT (it uses the pure-Rust [rumqttc](https://github.com/bytebeamio/rumqtt) client):
 
 ```sh
 cargo install --git https://github.com/xoolive/ship162
-```
-
-Prebuilt binaries include MQTT support. When building from source it is opt-in (it uses the pure-Rust [rumqttc](https://github.com/bytebeamio/rumqtt) client, no C toolchain needed):
-
-```sh
-cargo install ship162 --features mqtt
 ```
 
 ### Linux: detach the kernel DVB driver
@@ -104,7 +98,7 @@ Settings and sources can be stored in a TOML file. ship162 looks for configurati
 
 1. `$SHIP162_CONFIG` (environment variable)
 2. `$XDG_CONFIG_HOME/ship162/config.toml`
-3. `~/.config/ship162/config.toml`
+3. if `$XDG_CONFIG_HOME` is not set, `ship162/config.toml` in the default configuration directory of the platform: `~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%` on Windows
 
 ```toml
 interactive = true
@@ -170,8 +164,7 @@ gain = { LNA = 13, MIX = 3, VGA = 13 }
 This is equivalent to `soapy = "driver=airspy"` with a source-level sample rate.
 Conflicting nested and source-level rates are rejected for either backend.
 These forms do not enable optional backends: SoapySDR still requires
-`--features soapy` (not in prebuilt binaries), and MQTT requires `--features mqtt`
-when building from source (prebuilt binaries include it).
+`--features soapy` (not in prebuilt binaries).
 Unsupported backends and malformed settings are reported by source/field name,
 rather than a generic untagged-enum error.
 
@@ -275,7 +268,7 @@ The `vessels-v2/status` service-status topic is received with the wildcard
 subscription but is not AIS data. It is ignored without emitting parse warnings;
 malformed location/metadata messages still produce diagnostics.
 
-Included in prebuilt binaries; from source, requires `--features mqtt`. Connects to the [Finnish Digitraffic](https://www.digitraffic.fi/en/marine-traffic/) broker by default, over secure websockets. On hosts that only reach the Internet through an HTTP proxy, set `https_proxy` (and `no_proxy` for hosts to reach directly): the connection then goes through a `CONNECT` tunnel.
+Enabled by default with the `mqtt` feature. Connects to the [Finnish Digitraffic](https://www.digitraffic.fi/en/marine-traffic/) broker by default, over secure websockets. On hosts that only reach the Internet through an HTTP proxy, set `https_proxy` (and `no_proxy` for hosts to reach directly): the connection then goes through a `CONNECT` tunnel.
 
 ```toml
 [[sources]]
@@ -311,6 +304,39 @@ ship162 --serve-tcp 0.0.0.0:5631 rtlsdr://
 # Forward to a UDP endpoint
 ship162 --serve-udp 0.0.0.0:5632 rtlsdr://
 ```
+
+### Signal quality
+
+Messages from SDR and I/Q file sources carry reception figures. `signal_level`
+is the mean power of the message in its channel, in dBFS; each entry of
+`metadata` repeats it, with:
+
+- `snr`: level above the noise floor of the channel over the last second, in dB
+  (absent during the first 100 ms of signal);
+- `frequency_offset`: offset of the carrier from the centre of the channel, in
+  Hz, transmitter and receiver errors together.
+
+Statistics are also computed for every second of signal. The sources panel (`S`
+in interactive mode) summarises them, and `--redis-url` publishes the latest
+ones on the message topic followed by `:sensors` (`ship162:sensors` by default):
+
+```json
+{"source": "file://ais.iq", "demod": {"input_level": -28.45, "snr": 18.84, "messages": 1, ...}}
+```
+
+| Field                         | Meaning                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| `timestamp`, `duration`       | end and duration of the window, in seconds                                   |
+| `sample_rate`                 | nominal sample rate                                                          |
+| `input_level`                 | mean power over the whole captured band (dBFS)                               |
+| `clipped`                     | fraction of samples with I or Q above 98% of full scale                      |
+| `signal`                      | `p10`, `p50`, `p90` and `max` level of the messages (dBFS)                   |
+| `snr`                         | median signal-to-noise ratio of the messages (dB)                            |
+| `strong_signals`              | messages above -3 dBFS: if many, the gain is probably too high               |
+| `frames_detected`, `messages` | bursts whose start was found, then messages passing the CRC                  |
+| `cpu_load`                    | demodulation time over signal duration: above 1, the receiver cannot keep up |
+| `sample_deficit`              | live receivers only: samples missing since the start                         |
+| `channel_a`, `channel_b`      | `noise_floor` (dBFS), `frames_detected` and `messages` of each channel       |
 
 ### Deduplication
 

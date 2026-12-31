@@ -311,6 +311,8 @@ mod tests {
                 source: format!("source {source}"),
                 timestamp,
                 signal_level: None,
+                snr: None,
+                frequency_offset: None,
                 source_id: Some(SourceId::from_index(source)),
             }],
         }

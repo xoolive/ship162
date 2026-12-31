@@ -16,12 +16,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     };
 
-    for result in AisIqSource::from_file(filename, AIS_SAMPLE_RATE_96K, IqFormat::Cu8)? {
+    let mut source = AisIqSource::from_file(filename, AIS_SAMPLE_RATE_96K, IqFormat::Cu8)?;
+    let mut last_stats = 0.0;
+    while let Some(result) = source.next() {
+        if let Some(stats) = source.stats().filter(|s| s.timestamp > last_stats) {
+            last_stats = stats.timestamp;
+            eprintln!("{}", serde_json::to_string(stats)?);
+        }
         match result {
             Ok(msg) => {
                 if let Some(ais_msg) = msg.decode() {
                     let output = json!({
                         "signal_level": msg.signal_level,
+                        "snr": msg.snr,
+                        "frequency_offset": msg.frequency_offset,
                         "timestamp": msg.timestamp,
                         "channel": msg.channel,
                         "message": ais_msg,

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     diagnostics::SharedDiagnostics,
-    status::{SourceEvent, SourceId},
+    status::{SourceEvent, SourceId, SourceStats, SourceStatus},
 };
 
 #[derive(Debug, Clone)]
@@ -80,6 +80,7 @@ pub struct AppState {
     pub error_scroll: usize,
     pub diagnostics: SharedDiagnostics,
     source_statuses: BTreeMap<SourceId, SourceEvent>,
+    source_stats: BTreeMap<SourceId, SourceStats>,
 }
 
 impl AppState {
@@ -109,6 +110,16 @@ impl AppState {
 
     pub fn set_source_status(&mut self, status: SourceEvent) {
         self.source_statuses.insert(status.source_id(), status);
+    }
+
+    pub fn set_source_stats(&mut self, stats: SourceStats) {
+        self.source_stats.insert(stats.source_id, stats);
+    }
+
+    /// Statistics of an I/Q source while it is connected
+    pub fn source_stats(&self, event: &SourceEvent) -> Option<&SourceStats> {
+        matches!(event.status(), SourceStatus::Connected)
+            .then(|| self.source_stats.get(&event.source_id()))?
     }
 
     pub fn source_statuses(&self) -> impl Iterator<Item = &SourceEvent> {

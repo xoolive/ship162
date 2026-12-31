@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use rs162::dsp::stats::DemodStats;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -222,6 +223,16 @@ impl fmt::Display for SourceEvent {
     }
 }
 
+/// Receiver statistics of an I/Q source, once per second of signal
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceStats {
+    #[serde(skip)]
+    pub source_id: SourceId,
+    /// The source label, as in the `metadata` of messages
+    pub source: String,
+    pub demod: DemodStats,
+}
+
 #[derive(Debug, Clone)]
 pub struct SourceReporter {
     source_id: SourceId,
@@ -256,6 +267,7 @@ pub struct SourceRuntime {
     reporter: SourceReporter,
     retry_policy: RetryPolicy,
     failed_attempts: AtomicU32,
+    stats_tx: Option<UnboundedSender<SourceStats>>,
 }
 
 impl SourceRuntime {
@@ -269,7 +281,14 @@ impl SourceRuntime {
             reporter: SourceReporter::new(source_id, source, status_tx),
             retry_policy,
             failed_attempts: AtomicU32::new(0),
+            stats_tx: None,
         }
+    }
+
+    /// Report the receiver statistics of an I/Q source to `stats_tx`
+    pub(crate) fn with_stats(mut self, stats_tx: UnboundedSender<SourceStats>) -> Self {
+        self.stats_tx = Some(stats_tx);
+        self
     }
 
     pub(crate) fn report(&self, status: SourceStatus) {
@@ -280,16 +299,24 @@ impl SourceRuntime {
     }
 
     /// A reception by this source, for the message metadata
-    pub(crate) fn reception(
-        &self,
-        timestamp: f64,
-        signal_level: Option<f32>,
-    ) -> crate::sources::Reception {
+    pub(crate) fn reception(&self, timestamp: f64) -> crate::sources::Reception {
         crate::sources::Reception {
             source: self.reporter.source.to_string(),
             timestamp,
-            signal_level,
+            signal_level: None,
+            snr: None,
+            frequency_offset: None,
             source_id: Some(self.reporter.source_id),
+        }
+    }
+
+    pub(crate) fn report_stats(&self, demod: DemodStats) {
+        if let Some(stats_tx) = &self.stats_tx {
+            let _ = stats_tx.send(SourceStats {
+                source_id: self.reporter.source_id,
+                source: self.reporter.source.to_string(),
+                demod,
+            });
         }
     }
 

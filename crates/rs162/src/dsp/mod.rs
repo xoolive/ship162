@@ -19,6 +19,7 @@ pub mod fir;
 pub mod rotate;
 pub mod sample_rate;
 pub mod scatter;
+pub mod stats;
 pub mod upsampler;
 
 /// Tag structure passed along with samples through the DSP chain

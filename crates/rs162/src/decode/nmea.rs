@@ -232,9 +232,30 @@ impl NmeaAisMessage {
 }
 
 /// Multi-fragment message assembler
+///
+/// Fragments must come in order, as talkers send them; those of messages with
+/// different identifiers or channels may be interleaved. A first fragment
+/// replaces any unfinished message, and a fragment that does not follow the
+/// previous one is dropped with its message.
 #[derive(Debug, Default)]
 pub struct MessageAssembler {
-    fragments: HashMap<String, Vec<Option<NmeaAisMessage>>>,
+    unfinished: HashMap<FragmentKey, Unfinished>,
+}
+
+/// What the fragments of one message have in common
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct FragmentKey {
+    message_type: String,
+    message_id: String,
+    channel: char,
+}
+
+/// A message whose first `received` fragments have arrived
+#[derive(Debug)]
+struct Unfinished {
+    fragment_count: u8,
+    received: u8,
+    payload: String,
 }
 
 impl MessageAssembler {
@@ -250,69 +271,57 @@ impl MessageAssembler {
             return Ok(Some(message.payload_to_binary()?));
         }
 
-        // Multi-fragment message
-        let message_id = message
-            .message_id
-            .as_ref()
-            .ok_or(NmeaError::IncompleteMessage)?
-            .clone();
-
-        // Get or create fragment array
-        let fragments = self
-            .fragments
-            .entry(message_id.clone())
-            .or_insert_with(|| vec![None; message.fragment_count as usize]);
-
-        // Ensure fragment array is correct size
-        if fragments.len() != message.fragment_count as usize {
-            return Err(NmeaError::InvalidFragmentCount(message.fragment_count));
-        }
-
-        // Store fragment
-        let index = (message.fragment_number - 1) as usize;
-        if index >= fragments.len() {
-            return Err(NmeaError::InvalidFragmentNumber(message.fragment_number));
-        }
-
-        fragments[index] = Some(message);
-
-        // Check if all fragments are received
-        if fragments.iter().all(|f| f.is_some()) {
-            // Assemble complete message
-            let mut complete_payload = String::new();
-            let mut total_fill_bits = 0;
-
-            for frag in fragments.iter().flatten() {
-                complete_payload.push_str(&frag.payload);
-                total_fill_bits = frag.fill_bits; // Use fill bits from last fragment
+        let key = FragmentKey {
+            message_type: message.message_type.clone(),
+            message_id: message
+                .message_id
+                .clone()
+                .ok_or(NmeaError::IncompleteMessage)?,
+            channel: message.channel,
+        };
+        let previous = self.unfinished.remove(&key);
+        let mut payload = if message.fragment_number == 1 {
+            String::new()
+        } else {
+            match previous {
+                Some(previous)
+                    if previous.fragment_count == message.fragment_count
+                        && previous.received + 1 == message.fragment_number =>
+                {
+                    previous.payload
+                }
+                // A fragment was lost
+                _ => return Ok(None),
             }
+        };
+        payload.push_str(&message.payload);
 
-            // Create temporary message for conversion
-            let temp_message = NmeaAisMessage {
-                message_type: "AIVDM".to_string(),
-                fragment_count: 1,
-                fragment_number: 1,
-                message_id: None,
-                channel: 'A', // Doesn't matter for binary conversion
-                payload: complete_payload,
-                fill_bits: total_fill_bits,
-                checksum: 0, // Doesn't matter for binary conversion
-            };
-
-            // Remove completed message from assembler
-            self.fragments.remove(&message_id);
-
-            return Ok(Some(temp_message.payload_to_binary()?));
+        if message.fragment_number < message.fragment_count {
+            self.unfinished.insert(
+                key,
+                Unfinished {
+                    fragment_count: message.fragment_count,
+                    received: message.fragment_number,
+                    payload,
+                },
+            );
+            return Ok(None);
         }
 
-        Ok(None)
+        // The last fragment has the fill bits of the whole payload
+        let complete = NmeaAisMessage {
+            fragment_count: 1,
+            fragment_number: 1,
+            message_id: None,
+            payload,
+            ..message
+        };
+        Ok(Some(complete.payload_to_binary()?))
     }
 
-    /// Clear old incomplete messages (call periodically)
+    /// Forget all unfinished messages
     pub fn clear_old_messages(&mut self) {
-        // In a real implementation, you might want to track timestamps
-        // and remove messages that are too old
-        self.fragments.clear();
+        self.unfinished.clear();
     }
 
     /// Assemble from an iterable of messages
@@ -726,6 +735,80 @@ mod tests {
         // Should handle fill bits correctly
         assert!(!binary.is_empty());
         assert_eq!(message.fill_bits, 2);
+    }
+
+    /// A fragment of a message identified as "3" on channel A
+    fn fragment(number: u8, count: u8, payload: &str) -> NmeaAisMessage {
+        NmeaAisMessage {
+            message_type: "AIVDM".to_string(),
+            fragment_count: count,
+            fragment_number: number,
+            message_id: Some("3".to_string()),
+            channel: 'A',
+            payload: payload.to_string(),
+            fill_bits: 0,
+            checksum: 0,
+        }
+    }
+
+    fn whole(payload: &str) -> Option<Vec<u8>> {
+        Some(fragment(1, 1, payload).payload_to_binary().unwrap())
+    }
+
+    /// What the assembler returns for the last of `fragments`
+    fn last_result(fragments: Vec<NmeaAisMessage>) -> Option<Vec<u8>> {
+        let mut assembler = MessageAssembler::new();
+        let mut last = None;
+        for fragment in fragments {
+            last = assembler.add_fragment(fragment).unwrap();
+        }
+        last
+    }
+
+    #[test]
+    fn a_lost_fragment_does_not_affect_the_next_message() {
+        let next = [fragment(1, 2, "5555"), fragment(2, 2, "1111")];
+        for unfinished in [
+            // Last fragment lost, with another number of fragments
+            vec![fragment(1, 3, "wwww"), fragment(2, 3, "wwww")],
+            // Last fragment lost, with the same number of fragments
+            vec![fragment(1, 2, "wwww")],
+            // First fragment lost
+            vec![fragment(2, 2, "wwww")],
+        ] {
+            let fragments = [unfinished, next.to_vec()].concat();
+            assert_eq!(last_result(fragments), whole("55551111"));
+        }
+    }
+
+    #[test]
+    fn a_message_with_a_missing_fragment_is_dropped() {
+        assert_eq!(
+            last_result(vec![fragment(1, 3, "5555"), fragment(3, 3, "1111")]),
+            None
+        );
+    }
+
+    #[test]
+    fn channels_are_assembled_separately() {
+        let on_b = |fragment| NmeaAisMessage {
+            channel: 'B',
+            ..fragment
+        };
+        let mut assembler = MessageAssembler::new();
+        let results: Vec<_> = [
+            fragment(1, 2, "5555"),
+            on_b(fragment(1, 2, "wwww")),
+            fragment(2, 2, "1111"),
+            on_b(fragment(2, 2, "0000")),
+        ]
+        .into_iter()
+        .filter_map(|fragment| assembler.add_fragment(fragment).unwrap())
+        .collect();
+        assert_eq!(
+            results,
+            [whole("55551111").unwrap(), whole("wwww0000").unwrap()]
+        );
     }
 
     #[test]

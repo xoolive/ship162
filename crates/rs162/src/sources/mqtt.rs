@@ -42,7 +42,11 @@ use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
 use crate::{
-    decode::ais::{common::Timestamp, StaticAndVoyageData},
+    decode::ais::{
+        common::Timestamp,
+        converters::{from_course, from_heading, from_imo, from_speed, from_turn},
+        StaticAndVoyageData,
+    },
     prelude::Message,
 };
 
@@ -68,6 +72,7 @@ struct PositionReport {
     course_over_ground: f32,
     #[serde(rename = "navStat")]
     navigation_status: u8,
+    /// Raw AIS indicator, not degrees per minute; -128 means not available
     #[serde(rename = "rot")]
     rate_of_turn: i16,
     #[serde(rename = "posAcc")]
@@ -183,21 +188,19 @@ impl MqttAisMessage {
                     timestamp: pos.time as f64,
                     message: Message::PositionReport1(PositionReport {
                         mmsi: self.mmsi,
-                        longitude: Some(pos.longitude),
-                        latitude: Some(pos.latitude),
+                        longitude: (pos.longitude.abs() <= 180.0).then_some(pos.longitude),
+                        latitude: (pos.latitude.abs() <= 90.0).then_some(pos.latitude),
                         raim: pos.raim,
                         msg_type: 1,
                         repeat: 0,
                         status: NavigationStatus::from_bits(pos.navigation_status),
-                        turn: Some(pos.rate_of_turn as f32),
-                        speed: Some(pos.speed_over_ground),
+                        turn: i8::try_from(pos.rate_of_turn)
+                            .ok()
+                            .and_then(|turn| from_turn(turn as u8)),
+                        speed: from_speed(tenths(pos.speed_over_ground)),
                         accuracy: pos.position_accuracy,
-                        course: Some(pos.course_over_ground),
-                        heading: if pos.heading != 511 {
-                            Some(pos.heading)
-                        } else {
-                            None
-                        },
+                        course: from_course(tenths(pos.course_over_ground)),
+                        heading: from_heading(pos.heading),
                         second: Timestamp::NotAvailable,
                         maneuver: ManeuverIndicator::NotAvailable,
                         spare_1: 0,
@@ -227,7 +230,7 @@ impl MqttAisMessage {
                         shipname: meta.name.clone(),
                         ship_type: ShipType::from_bits(meta.ship_type),
                         destination: meta.destination.clone(),
-                        imo: Some(meta.imo),
+                        imo: from_imo(meta.imo),
                         to_bow: meta.ref_a,
                         to_stern: meta.ref_b,
                         to_port: meta.ref_c,
@@ -249,6 +252,11 @@ impl MqttAisMessage {
             }
         }
     }
+}
+
+/// Speed or course in the 1/10 units of AIS messages, which have special values
+fn tenths(value: f32) -> u16 {
+    (value * 10.0).round() as u16
 }
 
 #[derive(Debug)]
@@ -675,6 +683,70 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(MqttError::Connection(_))));
+    }
+
+    fn position(fields: &str) -> crate::decode::ais::PositionReport {
+        let payload =
+            format!(r#"{{"time":1767139200,"navStat":0,"posAcc":true,"raim":false,{fields}}}"#);
+        let message = MqttAisMessage::from_mqtt("vessels-v2/230703000/location".into(), payload)
+            .unwrap()
+            .unwrap()
+            .to_timed_message();
+        match message.message {
+            Message::PositionReport1(report) => report,
+            other => panic!("unexpected message: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn unavailable_position_values_are_none() {
+        let report =
+            position(r#""sog":102.3,"cog":360.0,"rot":-128,"heading":511,"lon":181.0,"lat":91.0"#);
+        assert_eq!(report.speed, None);
+        assert_eq!(report.course, None);
+        assert_eq!(report.turn, None);
+        assert_eq!(report.heading, None);
+        assert_eq!(report.longitude, None);
+        assert_eq!(report.latitude, None);
+    }
+
+    #[test]
+    fn position_values_are_converted() {
+        let report =
+            position(r#""sog":10.7,"cog":359.9,"rot":-20,"heading":0,"lon":24.95,"lat":60.15"#);
+        assert_eq!(report.speed, Some(10.7));
+        assert_eq!(report.course, Some(359.9));
+        assert!((report.turn.unwrap() + 17.86).abs() < 0.01); // degrees per minute
+        assert_eq!(report.heading, Some(0));
+        assert_eq!(report.longitude, Some(24.95));
+        assert_eq!(report.latitude, Some(60.15));
+
+        let report =
+            position(r#""sog":102.2,"cog":0.0,"rot":127,"heading":359,"lon":-180.0,"lat":-90.0"#);
+        assert_eq!(report.speed, Some(102.2));
+        assert_eq!(report.course, Some(0.0));
+        assert_eq!(report.turn, Some(720.0));
+        assert_eq!(report.heading, Some(359));
+        assert_eq!(report.longitude, Some(-180.0));
+        assert_eq!(report.latitude, Some(-90.0));
+    }
+
+    #[test]
+    fn missing_imo_number_is_none() {
+        for (imo, expected) in [(0, None), (9_319_442, Some(9_319_442))] {
+            let payload = format!(
+                r#"{{"timestamp":1767139200000,"destination":"HELSINKI","name":"TEST","draught":0,"eta":1596,"posType":1,"refA":1,"refB":2,"refC":3,"refD":4,"callSign":"OJ","imo":{imo},"type":70}}"#
+            );
+            let message =
+                MqttAisMessage::from_mqtt("vessels-v2/230703000/metadata".into(), payload)
+                    .unwrap()
+                    .unwrap()
+                    .to_timed_message();
+            match message.message {
+                Message::StaticAndVoyageData(data) => assert_eq!(data.imo, expected),
+                other => panic!("unexpected message: {other:?}"),
+            }
+        }
     }
 
     #[test]
