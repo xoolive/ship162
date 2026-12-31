@@ -1,4 +1,5 @@
 use super::*;
+use crate::status::BiasTee;
 
 #[test]
 fn upper_lower_and_arrow_keys_scroll_the_active_view() {
@@ -107,4 +108,38 @@ fn invalid_sample_rates_are_rejected_before_source_startup() {
     }
     let source = toml::from_str("rtlsdr = { device = 0 }\nsample_rate = 288000").unwrap();
     validate_sources(&[source]).unwrap();
+}
+
+#[test]
+fn switching_a_bias_tee_takes_two_keys() {
+    let mut state = AppState::new();
+    // Without a receiver that has one, the keys keep their usual meaning
+    assert!(!choose_bias_tee(&mut state, KeyCode::Char('b')));
+
+    let tees = [BiasTee::new(false), BiasTee::new(true)];
+    for (index, tee) in tees.iter().enumerate() {
+        // Not consecutive: other sources have no bias tee
+        state.set_bias_tee(SourceId::from_index(2 * index + 1), tee.clone());
+    }
+    let on = || tees.each_ref().map(BiasTee::is_on);
+    assert!(!choose_bias_tee(&mut state, KeyCode::Char('1')));
+    assert_eq!(on(), [false, true]);
+
+    assert!(choose_bias_tee(&mut state, KeyCode::Char('B')));
+    assert!(state.choosing_bias_tee);
+    assert!(choose_bias_tee(&mut state, KeyCode::Char('9'))); // no such receiver
+    assert!(state.choosing_bias_tee);
+    assert_eq!(on(), [false, true]);
+    assert!(choose_bias_tee(&mut state, KeyCode::Char('2')));
+    assert!(!state.choosing_bias_tee);
+    assert_eq!(on(), [false, false]);
+
+    // Escape cancels rather than quits; other keys cancel and still act
+    choose_bias_tee(&mut state, KeyCode::Char('b'));
+    assert!(choose_bias_tee(&mut state, KeyCode::Esc));
+    assert!(!choose_bias_tee(&mut state, KeyCode::Esc));
+    choose_bias_tee(&mut state, KeyCode::Char('b'));
+    assert!(!choose_bias_tee(&mut state, KeyCode::Char('j')));
+    assert!(!state.choosing_bias_tee);
+    assert_eq!(on(), [false, false]);
 }

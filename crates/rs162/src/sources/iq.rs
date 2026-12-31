@@ -11,7 +11,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 #[cfg(any(feature = "rtlsdr", feature = "soapy", feature = "hackrf"))]
 use desperado::DeviceConfig;
@@ -46,6 +46,9 @@ const AIS_FREQ: u32 = 162_000_000;
 const RTLSDR_GAIN: f64 = 49.6; // Maximum gain for RTL-SDR
 #[cfg(feature = "soapy")]
 const SOAPY_GAIN: f64 = 49.6; // Maximum gain, same as RTL-SDR
+
+/// The bias tee state wanted, and where to answer
+type BiasTeeRequest = (bool, oneshot::Sender<Result<()>>);
 
 /// Resampling, demodulation and statistics, for both kinds of sources
 struct Pipeline {
@@ -210,6 +213,7 @@ pub struct AisAsyncIqSource {
     pub handle: tokio::task::JoinHandle<()>,
     rx: mpsc::Receiver<Result<AisDemodulatedMessage>>,
     stats: watch::Receiver<Option<DemodStats>>,
+    bias_tee: mpsc::UnboundedSender<BiasTeeRequest>,
 }
 
 impl AisAsyncIqSource {
@@ -218,20 +222,53 @@ impl AisAsyncIqSource {
         rx: mpsc::Receiver<Result<AisDemodulatedMessage>>,
     ) -> Self {
         let (_, stats) = watch::channel(None);
-        Self { handle, rx, stats }
+        let (bias_tee, _) = mpsc::unbounded_channel();
+        Self {
+            handle,
+            rx,
+            stats,
+            bias_tee,
+        }
     }
 
     fn spawn(source: IqAsyncSource, sample_rate: u32) -> Self {
         let (tx, rx) = mpsc::channel(32);
         let (stats_tx, stats) = watch::channel(None);
-        let handle = spawn_demodulator(source, tx, stats_tx, sample_rate);
-        Self { handle, rx, stats }
+        let (bias_tee, bias_tee_rx) = mpsc::unbounded_channel();
+        let handle = spawn_demodulator(source, tx, stats_tx, bias_tee_rx, sample_rate);
+        Self {
+            handle,
+            rx,
+            stats,
+            bias_tee,
+        }
     }
 
     /// Statistics over the last complete second of signal, updated until the
     /// source ends
     pub fn stats(&self) -> watch::Receiver<Option<DemodStats>> {
         self.stats.clone()
+    }
+
+    /// Turn the bias tee (DC voltage on the antenna connector) on or off without
+    /// interrupting reception, on an RTL-SDR or an Airspy; an error for the
+    /// other sources.
+    ///
+    /// The returned future only waits for the answer. Keep reading messages in
+    /// the meantime: the demodulator may be waiting for room to deliver them.
+    pub fn set_bias_tee(
+        &self,
+        on: bool,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'static {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.bias_tee.send((on, reply)).is_ok();
+        async move {
+            let stopped = || desperado::Error::other("the I/Q source has stopped");
+            if !sent {
+                return Err(stopped());
+            }
+            answer.await.unwrap_or_else(|_| Err(stopped()))
+        }
     }
 
     /// Close the consumer and wait for the demodulator to stop its IQ source.
@@ -383,13 +420,15 @@ pub fn spawn_demodulator_task(
     tx: mpsc::Sender<Result<AisDemodulatedMessage>>,
     sample_rate: u32,
 ) -> tokio::task::JoinHandle<()> {
-    spawn_demodulator(source, tx, watch::channel(None).0, sample_rate)
+    let (_, bias_tee) = mpsc::unbounded_channel();
+    spawn_demodulator(source, tx, watch::channel(None).0, bias_tee, sample_rate)
 }
 
 fn spawn_demodulator(
     mut source: IqAsyncSource,
     tx: mpsc::Sender<Result<AisDemodulatedMessage>>,
     stats_tx: watch::Sender<Option<DemodStats>>,
+    mut bias_tee: mpsc::UnboundedReceiver<BiasTeeRequest>,
     sample_rate: u32,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -409,6 +448,10 @@ fn spawn_demodulator(
             let chunk = tokio::select! {
                 biased;
                 _ = tx.closed() => break,
+                Some((on, reply)) = bias_tee.recv() => {
+                    let _ = reply.send(source.set_bias_tee(on));
+                    continue;
+                }
                 chunk = source.next() => chunk,
             };
             match chunk {
@@ -489,6 +532,25 @@ mod shutdown_tests {
             .expect("stop must wake an idle reader")
             .unwrap();
         assert!(source.handle.is_finished());
+    }
+
+    #[tokio::test]
+    async fn bias_tee_requests_are_answered_without_iq_samples() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut source = AisAsyncIqSource::from_tcp("127.0.0.1", port, 288_000, IqFormat::Cu8)
+            .await
+            .unwrap();
+        let (_connection, _) = listener.accept().await.unwrap();
+        // A TCP stream has no bias tee: the refusal comes from the I/Q source
+        let refused = timeout(Duration::from_secs(2), source.set_bias_tee(true))
+            .await
+            .expect("an idle reader must answer")
+            .unwrap_err();
+        assert!(refused.to_string().contains("bias tee"), "{refused}");
+        source.stop().await.unwrap();
+        let stopped = source.set_bias_tee(true).await.unwrap_err();
+        assert!(stopped.to_string().contains("stopped"), "{stopped}");
     }
 
     #[tokio::test]

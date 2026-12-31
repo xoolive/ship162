@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     diagnostics::SharedDiagnostics,
-    status::{SourceEvent, SourceId, SourceStats, SourceStatus},
+    status::{BiasTee, SourceEvent, SourceId, SourceStats, SourceStatus},
 };
 
 #[derive(Debug, Clone)]
@@ -81,6 +81,9 @@ pub struct AppState {
     pub diagnostics: SharedDiagnostics,
     source_statuses: BTreeMap<SourceId, SourceEvent>,
     source_stats: BTreeMap<SourceId, SourceStats>,
+    /// Asking which receiver should have its bias tee switched
+    pub choosing_bias_tee: bool,
+    bias_tees: BTreeMap<SourceId, BiasTee>,
 }
 
 impl AppState {
@@ -114,6 +117,31 @@ impl AppState {
 
     pub fn set_source_stats(&mut self, stats: SourceStats) {
         self.source_stats.insert(stats.source_id, stats);
+    }
+
+    #[cfg_attr(not(any(feature = "rtlsdr", feature = "airspy")), allow(dead_code))]
+    pub fn set_bias_tee(&mut self, source_id: SourceId, bias_tee: BiasTee) {
+        self.bias_tees.insert(source_id, bias_tee);
+    }
+
+    /// Whether the bias tee of a source is on, if it can be switched
+    pub fn bias_tee(&self, event: &SourceEvent) -> Option<bool> {
+        self.bias_tees.get(&event.source_id()).map(BiasTee::is_on)
+    }
+
+    pub fn has_bias_tee(&self) -> bool {
+        !self.bias_tees.is_empty()
+    }
+
+    /// Switch the bias tee of the n-th receiver that has one, from 1
+    pub fn toggle_bias_tee(&mut self, number: usize) {
+        let Some(index) = number.checked_sub(1) else {
+            return;
+        };
+        if let Some(bias_tee) = self.bias_tees.values().nth(index) {
+            bias_tee.set(!bias_tee.is_on());
+            self.choosing_bias_tee = false;
+        }
     }
 
     /// Statistics of an I/Q source while it is connected

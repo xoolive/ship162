@@ -6,11 +6,13 @@
 
 - Messages from I/Q sources carry their signal-to-noise ratio (`snr`, dB) and carrier offset (`frequency_offset`, Hz) in `metadata`.
 - Receiver statistics for I/Q sources, once per second of signal: input level, clipping, noise floor of each AIS channel, levels and SNR of the messages, bursts detected and messages decoded, CPU load and, for live receivers, missing samples. They are shown in the sources panel (`S`) and published to the Redis topic `<topic>:sensors`. In `rs162`: `dsp::stats`, `AisIqSource::stats` and `AisAsyncIqSource::stats`.
+- Switch the bias tee of an RTL-SDR or an Airspy while receiving, in interactive mode: `B`, then the number of the receiver. The sources panel (`S`) shows its state, which is kept when the receiver is reconnected. In `rs162`: `AisAsyncIqSource::set_bias_tee`.
 
 ### Changed
 
 - The `mqtt` feature of `ship162` is enabled by default: `cargo install ship162` now includes the MQTT source.
 - `rs162::dsp::ais::AisDemodulatedMessage` has new fields, `snr` and `frequency_offset`.
+- Update Desperado and its SDR wrappers to 0.7.0.
 
 ### Fixed
 
@@ -20,6 +22,8 @@
 - Document where the configuration file is read on macOS and Windows when `$XDG_CONFIG_HOME` is not set.
 - `$SHIP162_CONFIG` replaces the default configuration file, which is no longer read (an invalid one prevented startup).
 - MQTT messages no longer give unavailable values as real ones (course 360, speed 102.3, rate of turn -128, position 181/91, IMO number 0), and their rate of turn is in degrees per minute, as for the other sources, instead of the raw AIS indicator.
+- Airspy samples were at half scale, so that clipping was hardly ever detected. Levels in dBFS (`signal_level`, `input_level`, `noise_floor`) rise by 6 dB; the SNR is unchanged.
+- The bias tee of an RTL-SDR or an Airspy is turned off when ship162 ends.
 
 ## [0.3.0] - 2026-11-09
 
