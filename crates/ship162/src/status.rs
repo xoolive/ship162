@@ -10,7 +10,7 @@ use std::{
 
 use rs162::dsp::stats::DemodStats;
 use serde::{Deserialize, Serialize};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{mpsc::UnboundedSender, watch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "f64", into = "f64")]
@@ -121,6 +121,10 @@ impl SourceEvent {
 
     pub(crate) const fn source_id(&self) -> SourceId {
         self.source_id
+    }
+
+    pub(crate) fn source(&self) -> &str {
+        &self.source
     }
 
     pub(crate) fn status(&self) -> &SourceStatus {
@@ -262,12 +266,37 @@ impl SourceReporter {
     }
 }
 
+/// Whether the bias tee of a receiver should be on, shared by the interface and
+/// the source. It survives reconnections, so that an LNA stays powered.
+#[derive(Debug, Clone)]
+pub struct BiasTee(watch::Sender<bool>);
+
+impl BiasTee {
+    #[cfg_attr(not(any(feature = "rtlsdr", feature = "airspy")), allow(dead_code))]
+    pub(crate) fn new(on: bool) -> Self {
+        Self(watch::Sender::new(on))
+    }
+
+    pub(crate) fn is_on(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    pub(crate) fn set(&self, on: bool) {
+        self.0.send_replace(on);
+    }
+
+    pub(crate) fn subscribe(&self) -> watch::Receiver<bool> {
+        self.0.subscribe()
+    }
+}
+
 #[derive(Debug)]
 pub struct SourceRuntime {
     reporter: SourceReporter,
     retry_policy: RetryPolicy,
     failed_attempts: AtomicU32,
     stats_tx: Option<UnboundedSender<SourceStats>>,
+    bias_tee: Option<BiasTee>,
 }
 
 impl SourceRuntime {
@@ -282,6 +311,7 @@ impl SourceRuntime {
             retry_policy,
             failed_attempts: AtomicU32::new(0),
             stats_tx: None,
+            bias_tee: None,
         }
     }
 
@@ -289,6 +319,21 @@ impl SourceRuntime {
     pub(crate) fn with_stats(mut self, stats_tx: UnboundedSender<SourceStats>) -> Self {
         self.stats_tx = Some(stats_tx);
         self
+    }
+
+    /// Let `bias_tee` switch the bias tee of the receiver while it is running
+    #[cfg_attr(not(any(feature = "rtlsdr", feature = "airspy")), allow(dead_code))]
+    pub(crate) fn with_bias_tee(mut self, bias_tee: BiasTee) -> Self {
+        self.bias_tee = Some(bias_tee);
+        self
+    }
+
+    pub(crate) fn bias_tee(&self) -> Option<&BiasTee> {
+        self.bias_tee.as_ref()
+    }
+
+    pub(crate) fn source(&self) -> &str {
+        &self.reporter.source
     }
 
     pub(crate) fn report(&self, status: SourceStatus) {

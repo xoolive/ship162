@@ -78,6 +78,9 @@ ship162 --interactive --output ais.jsonl rtlsdr://
 The centered controls bar follows Jet1090's shortcut notation:
 `(Esc/Q) quit | (↑/K) up | (↓/J) down | (⤒/G) top | (S) sources | (E) errors`.
 Lowercase keys work too. `G`, Home, or PageUp returns the active view to the top.
+With an RTL-SDR or an Airspy, `(B) bias tee` is also there: press `B`, then the
+number of the receiver, to turn its [bias tee](#sdr-hardware) on or off without
+interrupting reception.
 Press `S` to show or hide source details; Esc quits unless the error window is open. Like Jet1090, the table border
 shows `●` connected (green), `○` connecting (cyan), `↻` reconnecting (yellow),
 and `✕` failed (red), including zero counts. Finished recordings use `✓` and
@@ -116,6 +119,8 @@ See [`config.toml.example`](config.toml.example) for the full reference with all
 ## Sources
 
 ### SDR hardware
+
+`bias_tee` powers an external amplifier (LNA) through the antenna cable. It is off by default, as it puts a DC voltage on the antenna connector: turn it on only if what is connected there accepts it. On an RTL-SDR or an Airspy, it can also be switched while receiving with `B` in interactive mode (the configuration file is not changed), and it is turned off when ship162 ends.
 
 All SDR sources accept `gain`, `sample_rate`, and `bias_tee` at the source level. If `gain` is omitted, ship162 applies its AIS per-device default; `gain = "auto"` explicitly requests device automatic gain control where supported:
 

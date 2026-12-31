@@ -12,6 +12,9 @@ use style::palette::tailwind;
 
 const INFO_TEXT: &str =
     "(Esc/Q) quit | (↑/K) up | (↓/J) down | (⤒/G) top | (S) sources | (E) errors";
+/// Shown when a receiver can switch its bias tee
+const BIAS_TEE_INFO_TEXT: &str =
+    "(Esc/Q) quit | (↑/K) up | (↓/J) down | (⤒/G) top | (S) sources | (B) bias tee | (E) errors";
 const ERROR_INFO_TEXT: &str = "(Esc/E) close errors | (↑/K) up | (↓/J) down | (⤒/G) top | (Q) quit";
 
 pub fn render(frame: &mut Frame, state: &AppState) {
@@ -94,6 +97,14 @@ fn render_sources(frame: &mut Frame, area: Rect, state: &AppState) {
                 event.to_string(),
                 Style::new().fg(status_color(event.status())),
             );
+            if let Some(on) = state.bias_tee(event) {
+                let (text, color) = if on {
+                    ("  bias tee on", tailwind::YELLOW.c400)
+                } else {
+                    ("  bias tee off", tailwind::SLATE.c400)
+                };
+                line.push_span(Span::styled(text, Style::new().fg(color)));
+            }
             if let Some(stats) = state.source_stats(event) {
                 line.push_span(Span::styled(
                     format!("  {}", stats_summary(&stats.demod)),
@@ -374,12 +385,32 @@ fn render_error_overlay(frame: &mut Frame, state: &AppState) {
     );
 }
 
+/// What each number does to the bias tee of a receiver
+fn bias_tee_choices(state: &AppState) -> String {
+    let choices = state
+        .source_statuses()
+        .filter_map(|event| Some((event, state.bias_tee(event)?)))
+        .take(9)
+        .enumerate()
+        .map(|(index, (event, on))| {
+            let action = if on { "off" } else { "on" };
+            format!("({}) turn {action} {}", index + 1, event.source())
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    format!("Bias tee, voltage on the antenna: {choices} | (Esc) cancel")
+}
+
 fn render_footer(frame: &mut Frame, area: Rect, state: &AppState) {
     let colors = TableColors::new(&tailwind::CYAN);
     let controls = if state.show_errors {
-        ERROR_INFO_TEXT
+        ERROR_INFO_TEXT.to_string()
+    } else if state.choosing_bias_tee {
+        bias_tee_choices(state)
+    } else if state.has_bias_tee() {
+        BIAS_TEE_INFO_TEXT.to_string()
     } else {
-        INFO_TEXT
+        INFO_TEXT.to_string()
     };
     frame.render_widget(
         Paragraph::new(Line::from(controls))
@@ -417,7 +448,7 @@ impl TableColors {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::{SourceId, SourceReporter};
+    use crate::status::{BiasTee, SourceId, SourceReporter};
     use ratatui::{backend::TestBackend, Terminal};
     use tokio::sync::mpsc;
 
@@ -541,6 +572,32 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
+    }
+
+    #[test]
+    fn bias_tee_is_shown_only_for_receivers_that_switch_it() {
+        let text = |state: &AppState| {
+            let mut terminal = Terminal::new(TestBackend::new(160, 24)).unwrap();
+            terminal.draw(|frame| render(frame, state)).unwrap();
+            rendered_text(&terminal)
+        };
+        let mut state = state_with_sources();
+        state.show_sources = true;
+        assert!(!text(&state).contains("bias tee"));
+        state.set_bias_tee(SourceId::from_index(0), BiasTee::new(false));
+        state.set_bias_tee(SourceId::from_index(1), BiasTee::new(true));
+        let shown = text(&state);
+        for expected in [
+            "rtlsdr://0: connected  bias tee off",
+            "retrying in 5s  bias tee on",
+            "(B) bias tee",
+        ] {
+            assert!(shown.contains(expected), "missing {expected}: {shown}");
+        }
+        state.choosing_bias_tee = true;
+        assert!(text(&state).contains(
+            "Bias tee, voltage on the antenna: (1) turn on rtlsdr://0 | (2) turn off airspy://1 | (Esc) cancel"
+        ));
     }
 
     #[test]

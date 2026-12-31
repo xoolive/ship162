@@ -209,6 +209,9 @@ retry = { strategy = "fixed", delay_seconds = 5 }
 #
 #   bias_tee = true    # Enable 5 V on antenna port
 #   bias_tee = false   # Default
+#
+# On an RTL-SDR or an Airspy, it can also be switched while receiving with the
+# B key in interactive mode, and it is turned off when ship162 ends.
 
 # ========== SSH TUNNELING ==========
 #

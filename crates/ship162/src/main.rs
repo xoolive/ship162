@@ -520,7 +520,8 @@ async fn main() -> Result<()> {
                 let gain = source_config
                     .gain
                     .unwrap_or(Gain::Manual(sources::AIS_RTLSDR_GAIN));
-                let bias_tee = source_config.bias_tee.unwrap_or(false);
+                let bias_tee = status::BiasTee::new(source_config.bias_tee.unwrap_or(false));
+                state.lock().await.set_bias_tee(source_id, bias_tee.clone());
 
                 // Determine device selector based on config
                 let config = &rtl_path.config;
@@ -553,7 +554,8 @@ async fn main() -> Result<()> {
                     source_status_tx,
                     RetryPolicy::default(),
                 )
-                .with_stats(stats_tx.clone());
+                .with_stats(stats_tx.clone())
+                .with_bias_tee(bias_tee.clone());
                 tokio::spawn(supervise(
                     rtl_clone,
                     runtime,
@@ -564,7 +566,7 @@ async fn main() -> Result<()> {
                             device.clone(),
                             sample_rate,
                             gain.clone(),
-                            bias_tee,
+                            bias_tee.is_on(),
                         )
                     },
                 ))
@@ -623,7 +625,8 @@ async fn main() -> Result<()> {
 
                 // Default: sensitivity gain 50 (0-100 percentage for Airspy sensitivity table)
                 let gain = source_config.gain.clone().unwrap_or(Gain::Manual(50.0));
-                let bias_tee = source_config.bias_tee.unwrap_or(false);
+                let bias_tee = status::BiasTee::new(source_config.bias_tee.unwrap_or(false));
+                state.lock().await.set_bias_tee(source_id, bias_tee.clone());
                 let sample_rate = source_config
                     .sample_rate
                     .map(|r| r as u32)
@@ -638,7 +641,8 @@ async fn main() -> Result<()> {
                     source_status_tx,
                     RetryPolicy::default(),
                 )
-                .with_stats(stats_tx.clone());
+                .with_stats(stats_tx.clone())
+                .with_bias_tee(bias_tee.clone());
                 tokio::spawn(supervise(
                     airspy_clone,
                     runtime,
@@ -649,7 +653,7 @@ async fn main() -> Result<()> {
                             device.clone(),
                             sample_rate,
                             gain.clone(),
-                            bias_tee,
+                            bias_tee.is_on(),
                             lna_gain,
                             mixer_gain,
                             vga_gain,
@@ -803,6 +807,11 @@ async fn main() -> Result<()> {
                 }
 
                 match events.next().await? {
+                    Event::Key(key)
+                        if !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                            && choose_bias_tee(&mut *terminal_state.lock().await, key.code) => {}
                     Event::Key(key) => match key.code {
                         KeyCode::Char('q') | KeyCode::Char('Q') => {
                             let _ = quit_tx_ui.send(true);
@@ -964,6 +973,29 @@ async fn main() -> Result<()> {
         anyhow::bail!("{}", task_errors.join("; "));
     }
     Ok(())
+}
+
+/// `B` asks which bias tee to switch, then the number of the receiver switches
+/// it: two keys, not to put a voltage on an antenna by accident. Returns whether
+/// the key was used; any other key cancels.
+fn choose_bias_tee(state: &mut AppState, key: KeyCode) -> bool {
+    if state.show_errors || !state.has_bias_tee() {
+        return false;
+    }
+    match key {
+        KeyCode::Char('b' | 'B') => {
+            state.choosing_bias_tee = !state.choosing_bias_tee;
+            true
+        }
+        KeyCode::Char(digit @ '1'..='9') if state.choosing_bias_tee => {
+            state.toggle_bias_tee(usize::from(digit as u8 - b'0'));
+            true
+        }
+        _ => {
+            let cancelled = std::mem::take(&mut state.choosing_bias_tee);
+            cancelled && key == KeyCode::Esc
+        }
+    }
 }
 
 fn navigate(state: &mut AppState, key: KeyCode, height: u16) {

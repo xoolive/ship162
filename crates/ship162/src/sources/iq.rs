@@ -1,9 +1,9 @@
 use std::future::Future;
 
-use futures::StreamExt;
+use futures::{future::BoxFuture, FutureExt, StreamExt};
 use rs162::sources::iq::AisAsyncIqSource;
-use tokio::sync::{broadcast, mpsc::Sender};
-use tracing::warn;
+use tokio::sync::{broadcast, mpsc::Sender, watch};
+use tracing::{info, warn};
 
 use crate::{
     sources::{Reception, TimedMessage},
@@ -14,6 +14,18 @@ pub struct Source<'a> {
     tx: Sender<TimedMessage>,
     source: AisAsyncIqSource,
     runtime: &'a SourceRuntime,
+    /// The bias tee state wanted, seen once when opening the source
+    bias_tee: Option<watch::Receiver<bool>>,
+}
+
+/// The next change of the bias tee, never for a source that cannot switch it
+async fn bias_tee_change(bias_tee: &mut Option<watch::Receiver<bool>>) -> bool {
+    if let Some(bias_tee) = bias_tee {
+        if bias_tee.changed().await.is_ok() {
+            return *bias_tee.borrow_and_update();
+        }
+    }
+    std::future::pending().await
 }
 
 impl<'a> Source<'a> {
@@ -26,6 +38,31 @@ impl<'a> Source<'a> {
             tx,
             source,
             runtime,
+            bias_tee: runtime.bias_tee().map(|bias_tee| bias_tee.subscribe()),
+        }
+    }
+
+    /// Use a subscription older than the source, not to miss a change made
+    /// while it was opening
+    fn with_bias_tee(mut self, bias_tee: Option<watch::Receiver<bool>>) -> Self {
+        self.bias_tee = bias_tee;
+        self
+    }
+
+    /// After an attempt to switch the bias tee, show the state it is in
+    fn bias_tee_switched(&mut self, on: bool, result: desperado::Result<()>) {
+        let source = self.runtime.source();
+        match result {
+            Ok(()) => info!(source, on, "bias tee switched"),
+            Err(error) => {
+                warn!(source, on, %error, "Unable to switch the bias tee");
+                if let Some(bias_tee) = self.runtime.bias_tee() {
+                    bias_tee.set(!on);
+                }
+                if let Some(bias_tee) = &mut self.bias_tee {
+                    bias_tee.mark_unchanged();
+                }
+            }
         }
     }
 
@@ -38,6 +75,7 @@ impl<'a> Source<'a> {
     pub async fn run(&mut self) -> anyhow::Result<()> {
         let mut stats = self.source.stats();
         let mut stats_open = true;
+        let mut switching: Option<BoxFuture<'static, (bool, desperado::Result<()>)>> = None;
         loop {
             let msg = tokio::select! {
                 changed = stats.changed(), if stats_open => {
@@ -47,6 +85,19 @@ impl<'a> Source<'a> {
                             self.runtime.report_stats(demod);
                         }
                     }
+                    continue;
+                }
+                on = bias_tee_change(&mut self.bias_tee), if switching.is_none() => {
+                    let switched = self.source.set_bias_tee(on);
+                    switching = Some(async move { (on, switched.await) }.boxed());
+                    continue;
+                }
+                // Not awaited in the branch above, which would stop reading messages
+                (on, result) = async { switching.as_mut().expect("checked").await },
+                    if switching.is_some() =>
+                {
+                    switching = None;
+                    self.bias_tee_switched(on, result);
                     continue;
                 }
                 msg = self.source.next() => match msg {
@@ -96,6 +147,7 @@ pub async fn supervise<F, Fut>(
         if tx.is_closed() {
             break;
         }
+        let bias_tee = runtime.bias_tee().map(|bias_tee| bias_tee.subscribe());
         let opened = tokio::select! {
             biased;
             _ = shutdown.recv() => break,
@@ -106,7 +158,7 @@ pub async fn supervise<F, Fut>(
             Ok(source) => {
                 runtime.report(SourceStatus::Connected);
                 // Keep ownership outside select!: dropping run() must not skip stop/join.
-                let mut source = Source::new(tx.clone(), source, &runtime);
+                let mut source = Source::new(tx.clone(), source, &runtime).with_bias_tee(bias_tee);
                 let outcome = tokio::select! {
                     biased;
                     _ = shutdown.recv() => None,
@@ -156,7 +208,7 @@ pub async fn supervise<F, Fut>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::{RetryPolicy, SourceEvent, SourceId};
+    use crate::status::{BiasTee, RetryPolicy, SourceEvent, SourceId};
     use std::{
         sync::{
             atomic::{AtomicUsize, Ordering},
@@ -201,6 +253,58 @@ mod tests {
             .to_string()
             .contains("injected read failure"));
         source.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refused_bias_tee_change_is_undone_and_reception_goes_on() {
+        let (tx, _rx) = mpsc::channel(1);
+        let (runtime, mut statuses) = runtime();
+        let bias_tee = BiasTee::new(false);
+        let runtime = runtime.with_bias_tee(bias_tee.clone());
+        let (shutdown_tx, shutdown_rx) = broadcast::channel(1);
+        let task = tokio::spawn(supervise(tx, runtime, shutdown_rx, true, || async {
+            let (tx, rx) = mpsc::channel(1);
+            let handle = tokio::spawn(async move { tx.closed().await });
+            Ok(AisAsyncIqSource::new(handle, rx)) // refuses every request
+        }));
+        while !matches!(
+            statuses.recv().await.unwrap().status(),
+            SourceStatus::Connected
+        ) {}
+        let mut changes = bias_tee.subscribe();
+        bias_tee.set(true);
+        timeout(Duration::from_secs(2), changes.wait_for(|on| !on))
+            .await
+            .expect("the interface must not show a bias tee that is not on")
+            .unwrap();
+        assert!(statuses.try_recv().is_err(), "the source was interrupted");
+        shutdown_tx.send(()).unwrap();
+        timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_bias_tee_state_survives_a_reconnection() {
+        let (tx, _rx) = mpsc::channel(1);
+        let (runtime, _statuses) = runtime();
+        let bias_tee = BiasTee::new(false);
+        let runtime = runtime.with_bias_tee(bias_tee.clone());
+        let (shutdown_tx, shutdown_rx) = broadcast::channel(1);
+        let (opened_tx, mut opened) = mpsc::unbounded_channel();
+        let task = tokio::spawn(supervise(tx, runtime, shutdown_rx, true, move || {
+            opened_tx.send(bias_tee.is_on()).unwrap();
+            bias_tee.set(true); // pressed while the receiver is unplugged
+            async { Err(desperado::Error::other("unplugged")) }
+        }));
+        assert_eq!(opened.recv().await, Some(false));
+        assert_eq!(opened.recv().await, Some(true));
+        shutdown_tx.send(()).unwrap();
+        timeout(Duration::from_secs(2), task)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[tokio::test]
