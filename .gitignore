@@ -9,3 +9,6 @@ result
 /plan.md
 # ignore all analysis Markdown files
 analysis/
+# Documentation, once built
+/site
+/.cache

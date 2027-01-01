@@ -1,0 +1,58 @@
+[project]
+site_name = "ship162"
+site_description = "Receive and decode AIS, the radio messages of ships"
+site_url = "https://mode-s.org/ship162/"
+repo_name = "xoolive/ship162"
+repo_url = "https://github.com/xoolive/ship162/"
+extra_css = ["stylesheets/extra.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "Installation" = "install.md" },
+  { "AIS explained" = "ais.md" },
+  { "Sources of data" = "sources.md" },
+  { "Terminal interface" = "terminal.md" },
+  { "Output" = "output.md" },
+  { "Configuration" = "configuration.md" },
+  { "Library" = "library.md" },
+  { "Glossary" = "glossary.md" },
+  { "Contribute" = "contribute.md" },
+]
+
+[project.theme]
+logo = "images/logo.png"
+favicon = "images/logo.png"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "navigation.expand",
+  "navigation.footer",
+  "navigation.indexes",
+  "search.highlight",
+  "search.suggest",
+]
+
+[project.theme.icon]
+repo = "fontawesome/brands/github"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+primary = "ship162"
+accent = "ship162"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "ship162"
+accent = "ship162"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "ship162"
+accent = "ship162"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"

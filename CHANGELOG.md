@@ -7,6 +7,7 @@
 - Messages from I/Q sources carry their signal-to-noise ratio (`snr`, dB) and carrier offset (`frequency_offset`, Hz) in `metadata`.
 - Receiver statistics for I/Q sources, once per second of signal: input level, clipping, noise floor of each AIS channel, levels and SNR of the messages, bursts detected and messages decoded, CPU load and, for live receivers, missing samples. They are shown in the sources panel (`S`) and published to the Redis topic `<topic>:sensors`. In `rs162`: `dsp::stats`, `AisIqSource::stats` and `AisAsyncIqSource::stats`.
 - Switch the bias tee of an RTL-SDR or an Airspy while receiving, in interactive mode: `B`, then the number of the receiver. The sources panel (`S`) shows its state, which is kept when the receiver is reconnected. In `rs162`: `AisAsyncIqSource::set_bias_tee`.
+- Documentation site, built with Zensical from `docs/`. The readme only keeps the essentials.
 
 ### Changed
 
