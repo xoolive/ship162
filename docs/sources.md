@@ -29,10 +29,6 @@ With several sources, a message received more than once [is shown once](output.m
 | Norwegian Coastal Administration | `tcp://153.44.253.27:5631` | coast of Norway |
 | Digitraffic                      | `mqtt://`                  | around Finland  |
 
-!!! warning "Norwegian feed"
-
-    In early January 2027, `153.44.253.27:5631` does not answer, although the Norwegian Coastal Administration [still lists it](https://www.kystverket.no/en/sea-transport-and-ports/ais/access-to-ais-data/). ship162 keeps trying to connect.
-
 ## Software-defined radio
 
 ship162 tunes the receiver to 162 MHz, and resamples to what the decoder needs. All receivers have these settings:
