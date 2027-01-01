@@ -1,0 +1,29 @@
+/* The blue of the logo (#1b3a47). */
+[data-md-color-primary="ship162"] {
+  --md-primary-fg-color: #1b3a47;
+  --md-primary-fg-color--light: #3a6a7d;
+  --md-primary-fg-color--dark: #122831;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
+  --md-footer-bg-color: #1b3a47;
+  --md-footer-bg-color--dark: #122831;
+}
+
+/* Links, lighter than the logo to stand out from the text. */
+[data-md-color-scheme="default"][data-md-color-primary="ship162"] {
+  --md-typeset-a-color: #1f6f8b;
+}
+
+[data-md-color-scheme="slate"][data-md-color-primary="ship162"] {
+  --md-typeset-a-color: #7cc4dc;
+}
+
+/* The current page in the menu, and what the mouse is over. */
+[data-md-color-accent="ship162"] {
+  --md-accent-fg-color: #1f6f8b;
+  --md-accent-fg-color--transparent: rgba(31, 111, 139, 0.12);
+}
+
+[data-md-color-scheme="slate"][data-md-color-accent="ship162"] {
+  --md-accent-fg-color: #7cc4dc;
+}

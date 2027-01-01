@@ -130,12 +130,12 @@ retry = { strategy = "fixed", delay_seconds = 5 }
 
 # Example 15: WebSocket source
 # [[sources]]
-# ws = "ws://remote_host:88888"
+# ws = "ws://remote_host:8080"
 # retry = { strategy = "fixed", delay_seconds = 5 }
 
 # Example 16: WebSocket source with SSH tunnel (requires ssh feature)
 # [[sources]]
-# ws = { url = "ws://remote_host:88888", jump = "jumphost" }
+# ws = { url = "ws://remote_host:8080", jump = "jumphost" }
 
 # --- aisstream.io Source ---
 
@@ -169,8 +169,8 @@ retry = { strategy = "fixed", delay_seconds = 5 }
 # Recommended defaults per device:
 #   RTL-SDR:  49.6 dB (maximum, best for AIS at 162 MHz)
 #   SoapySDR: 49.6 dB
-#   Airspy:   "auto" (recommended; device uses sensitivity gain table)
-#   HackRF:   "auto" (device applies sensible LNA/VGA defaults)
+#   Airspy:   50 (sensitivity, from 0 to 100)
+#   HackRF:   LNA 40 dB, VGA 55 dB
 
 # ========== SAMPLE RATE ==========
 #
@@ -232,7 +232,7 @@ retry = { strategy = "fixed", delay_seconds = 5 }
 # serve_udp = "0.0.0.0:5632"
 
 # WebSocket output: clients connect via ws://
-# serve_ws = "0.0.0.0:88888"
+# serve_ws = "0.0.0.0:8080"
 
 # Static UDP targets (always forwarded, no registration needed)
 # udp_targets = ["feedme.example.org:12345"]
