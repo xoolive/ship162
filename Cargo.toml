@@ -5,7 +5,7 @@ resolver = "2"
 [workspace.package]
 license = "MIT"
 edition = "2021"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["Xavier Olive <git@xoolive.org>"]
 
 [workspace.metadata.release]

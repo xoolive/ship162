@@ -3134,7 +3134,7 @@ dependencies = [
 
 [[package]]
 name = "rs162"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "deku",
  "desperado",
@@ -3504,7 +3504,7 @@ dependencies = [
 
 [[package]]
 name = "ship162"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "chrono",
