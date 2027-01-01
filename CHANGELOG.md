@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+### Compatibility
+
+- The aisstream.io source is removed: a configuration file with an `aisstream` source is rejected at startup, and builds must no longer name the `aisstream` feature.
+- `signal_level` has new values: it is now in dBFS (negative), and measures the message rather than the chunk around it. Adapt any threshold.
+- MQTT messages give `null` for unavailable values, and their rate of turn in degrees per minute.
+- `rs162::dsp::ais::AisDemodulatedMessage` has new fields: code that builds this structure must fill them in.
+
 ### Added
 
 - Messages from I/Q sources carry their signal-to-noise ratio (`snr`, dB) and carrier offset (`frequency_offset`, Hz) in `metadata`.
