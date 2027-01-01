@@ -17,7 +17,7 @@
 //!
 //! # async fn run() -> std::io::Result<()> {
 //! // Direct connection, or a CONNECT tunnel if https_proxy is set
-//! let stream = connect("stream.aisstream.io", 443, true).await?;
+//! let stream = connect("meri.digitraffic.fi", 443, true).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -325,10 +325,10 @@ mod tests {
             ("no_proxy", "semia,.onera.net, 127.0.0.1"),
         ]);
         assert_eq!(
-            settings.proxy_url_for("stream.aisstream.io", true),
+            settings.proxy_url_for("meri.digitraffic.fi", true),
             Some("http://localhost:8123")
         );
-        assert_eq!(settings.proxy_url_for("stream.aisstream.io", false), None);
+        assert_eq!(settings.proxy_url_for("meri.digitraffic.fi", false), None);
         assert_eq!(settings.proxy_url_for("semia", true), None);
         assert_eq!(settings.proxy_url_for("www.onera.net", true), None);
         assert_eq!(settings.proxy_url_for("onera.net", true), None);
@@ -386,7 +386,7 @@ mod tests {
     async fn tunnels_through_connect() {
         let (port, handle) = mock_proxy("200 Connection established").await;
         let proxy = HttpProxy::parse(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();
-        let mut stream = connect_via(&proxy, "stream.aisstream.io", 443)
+        let mut stream = connect_via(&proxy, "meri.digitraffic.fi", 443)
             .await
             .unwrap();
         stream.write_all(b"hello").await.unwrap();
@@ -394,7 +394,7 @@ mod tests {
         stream.read_exact(&mut echo).await.unwrap();
         assert_eq!(&echo, b"hello");
         let request = handle.await.unwrap();
-        assert!(request.starts_with("CONNECT stream.aisstream.io:443 HTTP/1.1\r\n"));
+        assert!(request.starts_with("CONNECT meri.digitraffic.fi:443 HTTP/1.1\r\n"));
         assert!(request.contains("Proxy-Authorization: Basic dXNlcjpwYXNz\r\n"));
     }
 

@@ -6,14 +6,12 @@
 //!   WebSocket, IQ receivers) are the same transmission when the bits are
 //!   identical and their timestamps are less than `exact` milliseconds apart,
 //!   as in jet1090;
-//! - **soft**: when either one comes from a decoded feed (Digitraffic MQTT,
-//!   aisstream.io), there are no bits to compare. Two receptions are then the
+//! - **soft**: when either one comes from a decoded feed (Digitraffic MQTT),
+//!   there are no bits to compare. Two receptions are then the
 //!   same report when they have the same MMSI and position (at the AIS
 //!   resolution of 1/10000 minute) for position reports, or the same decoded
 //!   content otherwise, and their timestamps are less than `soft`
-//!   milliseconds apart. Aggregated feeds relay the same reports: for vessels
-//!   in both Digitraffic and aisstream.io, almost all positions are identical
-//!   and at most a second or so apart.
+//!   milliseconds apart.
 //!
 //! Receptions from the same source are never merged, and a reception
 //! compatible with more than one pending group is kept separate rather than
@@ -363,7 +361,7 @@ mod tests {
 
     #[test]
     fn decoded_feeds_merge_on_position() {
-        // Digitraffic rounds degrees to 6 decimals, aisstream.io does not
+        // Digitraffic rounds degrees to 6 decimals, other feeds may not
         let out = run(vec![
             reception(0, 100.0, position(230_000_001, 60.150685, 24.9), None),
             reception(
