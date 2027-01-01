@@ -100,15 +100,14 @@ cargo install --git https://github.com/xoolive/ship162 ship162
 
 ### Features
 
-| Feature     | Source                                                  |                               |
-| ----------- | ------------------------------------------------------- | ----------------------------- |
-| `rtlsdr`    | RTL-SDR                                                 | by default                    |
-| `airspy`    | Airspy R2 and Mini                                      | by default                    |
-| `hackrf`    | HackRF                                                  | by default                    |
-| `aisstream` | [aisstream.io](sources.md#aisstreamio)                  | by default, but closed        |
-| `mqtt`      | [Digitraffic](sources.md#digitraffic)                   | by default                    |
-| `ssh`       | TCP and WebSocket [through SSH](sources.md#through-ssh) | by default                    |
-| `soapy`     | devices supported by SoapySDR                           | needs its library (see below) |
+| Feature  | Source                                                  |                               |
+| -------- | ------------------------------------------------------- | ----------------------------- |
+| `rtlsdr` | RTL-SDR                                                 | by default                    |
+| `airspy` | Airspy R2 and Mini                                      | by default                    |
+| `hackrf` | HackRF                                                  | by default                    |
+| `mqtt`   | [Digitraffic](sources.md#digitraffic)                   | by default                    |
+| `ssh`    | TCP and WebSocket [through SSH](sources.md#through-ssh) | by default                    |
+| `soapy`  | devices supported by SoapySDR                           | needs its library (see below) |
 
 TCP, WebSocket and recordings need no feature. A source whose feature is missing gives an error which names it.
 

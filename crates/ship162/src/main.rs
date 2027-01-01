@@ -34,8 +34,6 @@ use tokio::{
 use tracing::{error, warn};
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
-#[cfg(feature = "aisstream")]
-use crate::sources::aisstream::AisStreamSource;
 use crate::sources::iq::supervise;
 #[cfg(feature = "mqtt")]
 use crate::sources::mqtt::MqttSource;
@@ -115,8 +113,8 @@ struct Options {
     #[arg(long, value_name = "MS")]
     deduplication: Option<u32>,
 
-    /// With several sources, merge identical reports from decoded feeds (MQTT,
-    /// aisstream.io) less than this many milliseconds apart (default 3000)
+    /// With several sources, merge identical reports from decoded feeds (MQTT)
+    /// less than this many milliseconds apart (default 3000)
     #[arg(long, value_name = "MS")]
     soft_deduplication: Option<u32>,
 
@@ -472,25 +470,6 @@ async fn main() -> Result<()> {
                     }
                 }
             }),
-            #[cfg(feature = "aisstream")]
-            sources::Source::AisStream(source_config) => {
-                let aisstream_clone = tx.clone();
-                tokio::spawn(async move {
-                    let runtime = SourceRuntime::new(
-                        source_id,
-                        "aisstream.io",
-                        source_status_tx,
-                        source_config.retry,
-                    );
-                    let source =
-                        AisStreamSource::new(aisstream_clone, runtime, source_config.aisstream);
-                    tokio::select! {
-                        _ = source.run() => {},
-                        _ = shutdown_rx.recv() => {},
-                    }
-                    source.runtime().report(status::SourceStatus::Stopped);
-                })
-            }
             #[cfg(feature = "mqtt")]
             sources::Source::Mqtt(source_config) => {
                 let mqtt_clone = tx.clone();

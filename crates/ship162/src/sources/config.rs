@@ -8,10 +8,6 @@ use serde::{de::IgnoredAny, Deserialize};
 use super::{AddressPath, IqFileConfig, Source, TcpConfig, WebSocketConfig, WsPath};
 use crate::status::RetryPolicy;
 
-#[cfg(feature = "aisstream")]
-type RawAisStream = super::AisStreamSettings;
-#[cfg(not(feature = "aisstream"))]
-type RawAisStream = IgnoredAny;
 #[cfg(feature = "mqtt")]
 type RawMqtt = RawMqttValue;
 #[cfg(not(feature = "mqtt"))]
@@ -30,7 +26,7 @@ type RawRtlSdr = IgnoredAny;
 type RawSoapy = IgnoredAny;
 
 const ONE_BACKEND: &str =
-    "a source must specify exactly one of tcp, ws, aisstream, mqtt, rtlsdr, soapy, airspy, hackrf or iqfile";
+    "a source must specify exactly one of tcp, ws, mqtt, rtlsdr, soapy, airspy, hackrf or iqfile";
 
 /// `mqtt = "client id"` (the original form) or `mqtt = { url, topic, client_id }`
 #[cfg(feature = "mqtt")]
@@ -49,7 +45,6 @@ pub(super) enum RawMqttValue {
 pub(super) struct RawSource {
     tcp: Option<AddressPath>,
     ws: Option<WsPath>,
-    aisstream: Option<RawAisStream>,
     mqtt: Option<RawMqtt>,
     rtlsdr: Option<RawRtlSdr>,
     soapy: Option<RawSoapy>,
@@ -158,7 +153,6 @@ impl TryFrom<RawSource> for Source {
         let mut kinds = [
             ("tcp", input.tcp.is_some()),
             ("ws", input.ws.is_some()),
-            ("aisstream", input.aisstream.is_some()),
             ("mqtt", input.mqtt.is_some()),
             ("rtlsdr", input.rtlsdr.is_some()),
             ("soapy", input.soapy.is_some()),
@@ -197,7 +191,7 @@ impl TryFrom<RawSource> for Source {
                 }
             }
         }
-        if input.retry.is_some() && !matches!(kind, "tcp" | "ws" | "aisstream") {
+        if input.retry.is_some() && !matches!(kind, "tcp" | "ws") {
             return Err(format!("invalid `{kind}` source: unknown field `retry`"));
         }
         match input {
@@ -227,26 +221,6 @@ impl TryFrom<RawSource> for Source {
                 sample_rate: settings.sample_rate,
                 format,
             })),
-            #[cfg(feature = "aisstream")]
-            RawSource {
-                aisstream: Some(aisstream),
-                retry,
-                ..
-            } => {
-                aisstream.validate()?;
-                Ok(Self::AisStream(super::AisStreamConfig {
-                    aisstream,
-                    retry: retry.unwrap_or_default(),
-                }))
-            }
-            #[cfg(not(feature = "aisstream"))]
-            RawSource {
-                aisstream: Some(_), ..
-            } => Err(super::SourceParseError::FeatureDisabled {
-                source_name: "aisstream.io",
-                feature: "aisstream",
-            }
-            .to_string()),
             #[cfg(feature = "mqtt")]
             RawSource {
                 mqtt: Some(mqtt), ..

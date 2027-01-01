@@ -167,7 +167,7 @@ These messages are already decoded: they have no NMEA form, and are not sent by 
 
 ### aisstream.io
 
-This worldwide feed [closed on 31 December 2026](https://aisstream.io). Sources beginning with `aisstream://` do not work any more.
+This worldwide feed [closed on 31 December 2026](https://aisstream.io). Its source has been removed from ship162.
 
 ### Proxy
 

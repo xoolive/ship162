@@ -15,6 +15,10 @@
 - `rs162::dsp::ais::AisDemodulatedMessage` has new fields, `snr` and `frequency_offset`.
 - Update Desperado and its SDR wrappers to 0.7.0.
 
+### Removed
+
+- The aisstream.io source: the service [closed on 31 December 2026](https://aisstream.io). Remove `aisstream` from the configuration file, and the `aisstream` feature of `ship162` and `rs162` from your builds (`rs162::sources::aisstream`).
+
 ### Fixed
 
 - `signal_level` is now the mean power of the message in its channel, in dBFS (negative values). It was computed as `10 + log10(x)`, over the whole chunk rather than the message, and messages from channel A were given the level of channel B.
